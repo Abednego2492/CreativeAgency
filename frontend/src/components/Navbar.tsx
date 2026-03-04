@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import gsap from 'gsap';
 
-const Navbar = () => {
+type NavbarProps = {
+    logoUrl?: string;
+};
+
+const Navbar = ({ logoUrl }: NavbarProps) => {
     const [isOpen, setIsOpen] = useState(false);
     const [scrolled, setScrolled] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
@@ -73,8 +77,18 @@ const Navbar = () => {
         <>
             <header className={`fixed top-0 left-0 w-full z-50 transition-all duration-500 ${scrolled ? 'py-4 glass-header' : 'py-6 bg-transparent'}`}>
                 <div className="max-w-7xl mx-auto px-6 flex justify-between items-center">
-                    <a href="#" className="text-2xl font-bold tracking-tighter uppercase z-50 mix-blend-difference text-white">
-                        YOUGENCY<span className="text-purple-600">.</span>
+                    <a href="#" className="z-50 mix-blend-difference text-white">
+                        {logoUrl ? (
+                            <img
+                                src={logoUrl}
+                                alt="Yougency Logo"
+                                className="h-9 md:h-11 w-auto object-contain"
+                            />
+                        ) : (
+                            <span className="text-2xl font-bold tracking-tighter uppercase">
+                                YOUGENCY<span className="text-purple-600">.</span>
+                            </span>
+                        )}
                     </a>
 
                     <button

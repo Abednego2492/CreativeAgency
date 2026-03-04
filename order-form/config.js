@@ -7,8 +7,8 @@
 const CONFIG = {
     // SUPABASE CONFIGURATION
     // Replace these with your actual Supabase project credentials
-    SUPABASE_URL: 'https://your-project-id.supabase.co',
-    SUPABASE_ANON_KEY: 'your-anon-public-key',
+    SUPABASE_URL: 'https://groprlkrtezadqejtdvm.supabase.co',
+    SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imdyb3BybGtydGV6YWRxZWp0ZHZtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIyNjYyMjUsImV4cCI6MjA4Nzg0MjIyNX0.aRwzzZECv7CMdarq1Jz-MM7_KnSUxyiIVKJNUFwrChQ',
 
     // APP SETTINGS
     APP_NAME: 'YOUGENCY',

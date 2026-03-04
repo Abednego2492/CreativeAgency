@@ -134,6 +134,33 @@
     </div>
 
     <script>
+        function sanitizeNextPath(path) {
+            if (!path) return '';
+            try {
+                const decoded = decodeURIComponent(path);
+                if (decoded.startsWith('/order-form/')) return decoded;
+                if (decoded.startsWith('order-form/')) return `/${decoded}`;
+                if (decoded.startsWith('/')) return decoded;
+            } catch (_) { }
+            return '';
+        }
+
+        const loginQuery = new URLSearchParams(window.location.search);
+        const nextTarget = sanitizeNextPath(loginQuery.get('next') || '');
+        const autoGoogle = loginQuery.get('autogoogle') === '1';
+
+        if (nextTarget) {
+            localStorage.setItem('oauth_next_target', nextTarget);
+        }
+
+        window.addEventListener('message', (event) => {
+            if (event.origin !== window.location.origin) return;
+            const payload = event.data || {};
+            if (payload.type === 'yougency_oauth_complete' && payload.target) {
+                window.location.href = payload.target;
+            }
+        });
+
         async function loginWithGoogle() {
             const btn = document.getElementById('google-login-btn');
             btn.innerHTML = '<span class="animate-pulse">Connecting to Google...</span>';
@@ -156,6 +183,22 @@
                 btn.disabled = false;
             }
         }
+
+        (async function initLoginFlow() {
+            if (nextTarget && typeof Supabase !== 'undefined') {
+                const user = await window.Supabase.getCurrentUser();
+                if (user) {
+                    window.location.href = nextTarget;
+                    return;
+                }
+            }
+
+            if (autoGoogle) {
+                setTimeout(() => {
+                    loginWithGoogle();
+                }, 50);
+            }
+        })();
     </script>
 
 </body>

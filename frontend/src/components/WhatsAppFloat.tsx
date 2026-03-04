@@ -1,10 +1,14 @@
 import React from 'react';
 
-const WhatsAppFloat = () => {
-    // Ganti dengan nomor WhatsApp aktif (gunakan kode negara 62 untuk Indonesia tanpa tanda + atau 0)
-    const phoneNumber = "6281234567890";
-    const message = "Hello Yougency Studio, I'm interested in starting a project!";
-    const whatsappUrl = `https://wa.me/${phoneNumber}?text=${encodeURIComponent(message)}`;
+type WhatsAppFloatProps = {
+    phoneNumber?: string;
+    message?: string;
+};
+
+const WhatsAppFloat = ({ phoneNumber, message }: WhatsAppFloatProps) => {
+    const normalizedNumber = (phoneNumber || '6281234567890').replace(/\D/g, '');
+    const safeMessage = message || "Hello Yougency Studio, I'm interested in starting a project!";
+    const whatsappUrl = `https://wa.me/${normalizedNumber}?text=${encodeURIComponent(safeMessage)}`;
 
     return (
         <a

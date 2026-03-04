@@ -655,7 +655,7 @@
                 <div class="glass-panel p-6 rounded-2xl border border-white/10">
                     <h3 class="text-lg font-bold uppercase border-b border-white/10 pb-2 mb-4 text-purple-400">1. Hero
                         Section</h3>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="grid grid-cols-1 gap-4">
                         <div class="space-y-1">
                             <label class="text-xs font-bold text-gray-400 uppercase">Video/BG Source (Supabase
                                 URL)</label>
@@ -663,11 +663,21 @@
                                 class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
                         </div>
                         <div class="space-y-1">
-                            <label class="text-xs font-bold text-gray-400 uppercase">Direct Link Action (CTA)</label>
+                            <label class="text-xs font-bold text-gray-400 uppercase">Video Click Link (Open Source)</label>
+                            <input type="text" id="hero-video-link"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">CTA Button Label</label>
+                            <input type="text" id="hero-cta-text"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">CTA Target Link (Order Wizard)</label>
                             <input type="text" id="hero-cta"
                                 class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
                         </div>
-                        <div class="space-y-1 col-span-2">
+                        <div class="space-y-1">
                             <label class="text-xs font-bold text-gray-400 uppercase">Headline Overlay Text</label>
                             <input type="text" id="hero-headline"
                                 class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
@@ -731,6 +741,30 @@
                             <input type="email" id="brand-email"
                                 class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
                         </div>
+                    </div>
+                </div>
+
+                <!-- Header & Contact -->
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <h3 class="text-lg font-bold uppercase border-b border-white/10 pb-2 mb-4 text-purple-400">6. Header
+                        & Contact</h3>
+                    <div class="space-y-4">
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Header Logo URL (Transparent / No Frame)</label>
+                            <input type="text" id="header-logo-url"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">WhatsApp Admin Number (62xxxxxxxxxx)</label>
+                            <input type="text" id="contact-whatsapp-number"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                    <div class="space-y-1">
+                        <label class="text-xs font-bold text-gray-400 uppercase">WhatsApp Default Message</label>
+                        <textarea id="contact-whatsapp-message" rows="3"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </textarea>
+                    </div>
                     </div>
                 </div>
 
@@ -1027,14 +1061,25 @@
 
             function getDefaultContentConfig() {
                 return {
-                    hero: { video: 'https://supabase.co/storage/myvideo.mp4', cta: 'https://wa.me/62811', headline: 'CREATE VIRAL CONTENT.' },
+                    hero: {
+                        video: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+                        video_link: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+                        cta: '/order-form/customer-dashboard.html',
+                        cta_text: 'START PROJECT',
+                        headline: 'CREATE VIRAL CONTENT.'
+                    },
                     showcase: [{ video: 'https://supabase.co/storage/showcase1.mp4', link: '#', thumb: 'https://images.unsplash.com/photo-1621619856624-42fd193a0661?w=500' }],
                     ecosystem: [{ name: 'Yougency Lab', logo: '', link: '#' }],
                     brains: [
                         { name: 'Sarah Jenkins', pos: 'Creative Director', img: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200' },
                         { name: 'Marcus Cole', pos: 'Lead Strategy', img: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200' }
                     ],
-                    brand: { company: 'PT Yougency Creative', address: 'Jl. Sudirman Kav 21, Jakarta Pusat', email: 'hello@yougency.id' }
+                    brand: { company: 'PT Yougency Creative', address: 'Jl. Sudirman Kav 21, Jakarta Pusat', email: 'hello@yougency.id' },
+                    header: { logo_url: '' },
+                    contact: {
+                        whatsapp_number: '6281234567890',
+                        whatsapp_message: "Hello Yougency Studio, I'm interested in starting a project!"
+                    }
                 };
             }
 
@@ -2576,14 +2621,18 @@
                 }
                 const config = getContentConfig();
                 document.getElementById('hero-video').value = config.hero.video;
+                document.getElementById('hero-video-link').value = config.hero.video_link || config.hero.video || '';
+                document.getElementById('hero-cta-text').value = config.hero.cta_text || 'START PROJECT';
                 document.getElementById('hero-cta').value = config.hero.cta;
                 document.getElementById('hero-headline').value = config.hero.headline;
 
                 const sc = document.getElementById('showcase-container');
                 sc.innerHTML = config.showcase.map((item, idx) => `
-                    <div class="p-4 bg-black rounded-lg border border-white/10 space-y-2 relative group">
-                        <button onclick="this.parentElement.remove()" class="absolute top-2 right-2 text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"><i class="ph-bold ph-trash"></i></button>
-                        <p class="text-[10px] font-bold uppercase text-gray-500">Item ${idx + 1}</p>
+                    <div class="p-4 bg-black rounded-lg border border-white/10 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <p class="text-[10px] font-bold uppercase text-gray-500">Item ${idx + 1}</p>
+                            <button onclick="this.closest('div.p-4').remove()" class="text-red-500 hover:text-red-400"><i class="ph-bold ph-trash"></i></button>
+                        </div>
                         <input type="text" data-key="video" placeholder="Video Source URL" value="${item.video}" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
                         <input type="text" data-key="link" placeholder="Direct Action Link" value="${item.link}" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
                         <input type="text" data-key="thumb" placeholder="Portrait Thumbnail Image URL" value="${item.thumb}" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
@@ -2592,11 +2641,14 @@
 
                 const ec = document.getElementById('ecosystem-container');
                 ec.innerHTML = config.ecosystem.map((item, idx) => `
-                    <div class="flex gap-2 relative group bg-black/30 p-2 rounded-lg border border-white/5">
-                        <input type="text" data-key="name" placeholder="Name" value="${item.name}" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
-                        <input type="text" data-key="logo" placeholder="Logo Image URL" value="${item.logo}" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
-                        <input type="text" data-key="link" placeholder="Direct Link" value="${item.link}" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
-                        <button onclick="this.parentElement.remove()" class="text-red-500 px-2 opacity-50 hover:opacity-100"><i class="ph-bold ph-trash"></i></button>
+                    <div data-ecosystem-item class="bg-black/30 p-3 rounded-lg border border-white/5 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <p class="text-[10px] font-bold uppercase text-gray-500">Sub-Brand ${idx + 1}</p>
+                            <button onclick="this.closest('[data-ecosystem-item]').remove()" class="text-red-500 hover:text-red-400"><i class="ph-bold ph-trash"></i></button>
+                        </div>
+                        <input type="text" data-key="name" placeholder="Name" value="${item.name}" class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        <input type="text" data-key="logo" placeholder="Logo Image URL" value="${item.logo}" class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        <input type="text" data-key="link" placeholder="Direct Link" value="${item.link}" class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
                     </div>
                 `).join('');
 
@@ -2613,13 +2665,18 @@
                 document.getElementById('brand-company').value = config.brand.company;
                 document.getElementById('brand-address').value = config.brand.address;
                 document.getElementById('brand-email').value = config.brand.email;
+                document.getElementById('header-logo-url').value = config.header?.logo_url || '';
+                document.getElementById('contact-whatsapp-number').value = config.contact?.whatsapp_number || '6281234567890';
+                document.getElementById('contact-whatsapp-message').value = config.contact?.whatsapp_message || "Hello Yougency Studio, I'm interested in starting a project!";
             }
 
             async function saveEntireConfig() {
                 const config = {
                     hero: {
                         video: document.getElementById('hero-video').value,
+                        video_link: document.getElementById('hero-video-link').value,
                         cta: document.getElementById('hero-cta').value,
+                        cta_text: document.getElementById('hero-cta-text').value,
                         headline: document.getElementById('hero-headline').value
                     },
                     showcase: Array.from(document.querySelectorAll('#showcase-container > div')).map(el => ({
@@ -2641,6 +2698,13 @@
                         company: document.getElementById('brand-company').value,
                         address: document.getElementById('brand-address').value,
                         email: document.getElementById('brand-email').value
+                    },
+                    header: {
+                        logo_url: document.getElementById('header-logo-url').value
+                    },
+                    contact: {
+                        whatsapp_number: document.getElementById('contact-whatsapp-number').value,
+                        whatsapp_message: document.getElementById('contact-whatsapp-message').value
                     }
                 };
                 try {
@@ -2860,7 +2924,8 @@
                             comment: o.ratingComment || '',
                             product_name: o.productName || '',
                             product_thumb: o.productThumb || '',
-                            created_at: o.created_at || null
+                            created_at: o.created_at || null,
+                            submission_note: 'auto submitted by system'
                         };
                     }).filter(x => x.rating > 0 && (x.comment || '').trim().length > 0);
 
@@ -2875,10 +2940,12 @@
             function addShowcaseItem() {
                 const container = document.getElementById('showcase-container');
                 const div = document.createElement('div');
-                div.className = "p-4 bg-black rounded-lg border border-white/10 space-y-2 relative group";
+                div.className = "p-4 bg-black rounded-lg border border-white/10 space-y-2";
                 div.innerHTML = `
-                    <button onclick="this.parentElement.remove()" class="absolute top-2 right-2 text-red-500 opacity-50 hover:opacity-100"><i class="ph-bold ph-trash"></i></button>
-                    <p class="text-[10px] font-bold uppercase text-gray-500">New Item</p>
+                    <div class="flex items-center justify-between">
+                        <p class="text-[10px] font-bold uppercase text-gray-500">New Item</p>
+                        <button onclick="this.closest('div.p-4').remove()" class="text-red-500 hover:text-red-400"><i class="ph-bold ph-trash"></i></button>
+                    </div>
                     <input type="text" data-key="video" placeholder="Video Source URL" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
                     <input type="text" data-key="link" placeholder="Direct Action Link" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
                     <input type="text" data-key="thumb" placeholder="Portrait Thumbnail Image URL" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
@@ -2889,12 +2956,16 @@
             function addEcosystemItem() {
                 const container = document.getElementById('ecosystem-container');
                 const div = document.createElement('div');
-                div.className = "flex gap-2 bg-black/30 p-2 rounded-lg border border-white/5 relative group";
+                div.className = "bg-black/30 p-3 rounded-lg border border-white/5 space-y-2";
+                div.setAttribute('data-ecosystem-item', '1');
                 div.innerHTML = `
-                    <input type="text" data-key="name" placeholder="Name" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
-                    <input type="text" data-key="logo" placeholder="Logo Image URL" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
-                    <input type="text" data-key="link" placeholder="Direct Link" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
-                    <button onclick="this.parentElement.remove()" class="text-red-500 px-2 opacity-50 hover:opacity-100"><i class="ph-bold ph-trash"></i></button>
+                    <div class="flex items-center justify-between">
+                        <p class="text-[10px] font-bold uppercase text-gray-500">New Sub-Brand</p>
+                        <button onclick="this.closest('[data-ecosystem-item]').remove()" class="text-red-500 hover:text-red-400"><i class="ph-bold ph-trash"></i></button>
+                    </div>
+                    <input type="text" data-key="name" placeholder="Name" class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                    <input type="text" data-key="logo" placeholder="Logo Image URL" class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                    <input type="text" data-key="link" placeholder="Direct Link" class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
                 `;
                 container.appendChild(div);
             }

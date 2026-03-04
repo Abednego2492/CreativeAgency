@@ -58,10 +58,18 @@
          */
 
         const statusEl = document.getElementById('status-text');
+        function sanitizeNextPath(path) {
+            if (!path) return '';
+            const value = String(path);
+            if (value.startsWith('/order-form/')) return value;
+            if (value.startsWith('order-form/')) return `/${value}`;
+            if (value.startsWith('/')) return value;
+            return '';
+        }
 
-        async function handleCallback() {
-            // Wait a moment for Supabase to process the OAuth tokens from the URL hash
-            await new Promise(resolve => setTimeout(resolve, 1500));
+                async function handleCallback() {
+            // Give Supabase a short moment to parse OAuth tokens from URL.
+            await new Promise(resolve => setTimeout(resolve, 150));
 
             statusEl.textContent = 'Checking session...';
 
@@ -75,22 +83,19 @@
 
                 if (!user) {
                     statusEl.textContent = 'No session found. Redirecting to login...';
-                    setTimeout(() => { window.location.href = 'login.html'; }, 2000);
+                    setTimeout(() => { window.location.href = 'login.html'; }, 1200);
                     return;
                 }
 
                 statusEl.textContent = 'Session found. Checking your profile...';
 
                 const loginContext = localStorage.getItem('login_context') || 'customer';
-                // Clear login context after reading
                 localStorage.removeItem('login_context');
 
-                // Look up role from public.users table
-                let role = 'customer'; // default
+                let role = 'customer';
                 let fullName = user.user_metadata?.full_name || user.email.split('@')[0];
 
                 try {
-                    // Try to fetch existing profile by auth user id
                     let { data: profile, error } = await window.supabaseClient
                         .from('users')
                         .select('id, role, full_name')
@@ -100,8 +105,6 @@
 
                     if (!profile) {
                         statusEl.textContent = 'Creating your profile...';
-                        // If no profile exists, create one anchored to auth user id.
-                        // Default role for customer login context is "customer".
                         const { data: newProfile, error: insertError } = await window.supabaseClient
                             .from('users')
                             .insert([
@@ -117,8 +120,6 @@
                             .single();
 
                         if (insertError) {
-                            // Common case: trigger created row first (race condition).
-                            // Re-fetch profile instead of failing callback flow.
                             const { data: refetchedProfile, error: refetchError } = await window.supabaseClient
                                 .from('users')
                                 .select('id, role, full_name')
@@ -128,11 +129,9 @@
                             profile = refetchedProfile;
                         } else {
                             profile = newProfile;
-                            console.log('Created new user profile:', profile);
                         }
                     }
 
-                    // Safety net: if role is null/empty, normalize to customer.
                     if (profile && !profile.role) {
                         const { data: updatedProfile, error: updateError } = await window.supabaseClient
                             .from('users')
@@ -140,9 +139,7 @@
                             .eq('id', user.id)
                             .select('id, role, full_name')
                             .single();
-                        if (!updateError && updatedProfile) {
-                            profile = updatedProfile;
-                        }
+                        if (!updateError && updatedProfile) profile = updatedProfile;
                     }
 
                     if (profile && profile.role) {
@@ -154,9 +151,6 @@
                     statusEl.textContent = 'Error verifying account. Using guest access.';
                 }
 
-                console.log('Auth callback — login_context:', loginContext, 'role:', role);
-
-                // Save session info to LoginSessionService for local use
                 LoginSessionService.setUser({
                     id: user.id,
                     email: user.email,
@@ -165,34 +159,44 @@
                     type: loginContext === 'agency' ? 'agency' : 'customer'
                 });
 
-                // Route based on context + role
+                let destination = 'login.html';
                 if (loginContext === 'agency') {
-                    // User came from Agency Login page
                     if (['owner', 'super_admin', 'agency', 'admin', 'editor', 'viewer'].includes(role)) {
                         statusEl.textContent = `Welcome back, ${fullName}! Redirecting to dashboard...`;
-                        setTimeout(() => { window.location.href = 'agency-dashboard.html'; }, 1000);
+                        destination = 'agency-dashboard.html';
                     } else {
                         statusEl.textContent = 'Access denied. Your role (' + role + ') is not authorized for agency dashboard.';
-                        // Sign out and redirect
                         await window.Supabase.signOut();
-                        setTimeout(() => { window.location.href = 'agency-login.html'; }, 3500);
+                        destination = 'agency-login.html';
                     }
                 } else {
-                    // User came from Customer Login page (or default)
+                    const forcedNext = sanitizeNextPath(localStorage.getItem('oauth_next_target') || '');
+                    if (forcedNext) {
+                        localStorage.removeItem('oauth_next_target');
+                    }
                     if (['owner', 'super_admin', 'agency', 'admin', 'editor', 'viewer'].includes(role)) {
-                        // Owner logged in from customer page — still send to owner dashboard
                         statusEl.textContent = 'Welcome, Owner! Redirecting to dashboard...';
-                        setTimeout(() => { window.location.href = 'agency-dashboard.html'; }, 1000);
+                        destination = 'agency-dashboard.html';
                     } else {
                         statusEl.textContent = `Welcome, ${fullName}! Redirecting to your dashboard...`;
-                        setTimeout(() => { window.location.href = 'customer-dashboard.html'; }, 1000);
+                        destination = forcedNext || 'customer-dashboard.html';
                     }
                 }
 
+                if (window.opener && !window.opener.closed) {
+                    window.opener.postMessage(
+                        { type: 'yougency_oauth_complete', target: destination },
+                        window.location.origin
+                    );
+                    window.close();
+                    return;
+                }
+
+                window.location.href = destination;
             } catch (err) {
                 console.error('Auth callback error:', err);
                 statusEl.textContent = 'Authentication error: ' + (err.message || 'Unknown error');
-                setTimeout(() => { window.location.href = 'login.html'; }, 3000);
+                setTimeout(() => { window.location.href = 'login.html'; }, 1800);
             }
         }
 
@@ -201,4 +205,5 @@
 </body>
 
 </html>
+
 

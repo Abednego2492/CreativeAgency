@@ -41,14 +41,51 @@ const SupabaseService = {
         return { data, error };
     },
 
-    async signInWithGoogle() {
+    async signInWithGoogle(options = {}) {
+        const { usePopup = true } = options;
+        const redirectTo = window.location.origin + '/order-form/auth-callback.html';
+        let oauthPopup = null;
+
+        // Open popup synchronously on click to avoid popup-blocker.
+        if (usePopup) {
+            oauthPopup = window.open(
+                'about:blank',
+                'yougency_google_oauth',
+                'popup=yes,width=520,height=720,menubar=no,toolbar=no,location=yes,status=no,scrollbars=yes,resizable=yes'
+            );
+        }
+
         const { data, error } = await window.supabaseClient.auth.signInWithOAuth({
             provider: 'google',
             options: {
-                redirectTo: window.location.origin + '/order-form/auth-callback.html'
+                redirectTo,
+                skipBrowserRedirect: true,
+                queryParams: {
+                    prompt: 'select_account'
+                }
             }
         });
-        return { data, error };
+
+        if (error) {
+            if (oauthPopup && !oauthPopup.closed) oauthPopup.close();
+            return { data, error };
+        }
+
+        const authUrl = data?.url;
+        if (!authUrl) {
+            if (oauthPopup && !oauthPopup.closed) oauthPopup.close();
+            return { data, error: new Error('Missing OAuth redirect URL from Supabase.') };
+        }
+
+        // If popup is blocked, fallback to same-tab redirect.
+        if (oauthPopup && !oauthPopup.closed) {
+            oauthPopup.location.href = authUrl;
+            oauthPopup.focus();
+        } else {
+            window.location.href = authUrl;
+        }
+
+        return { data, error: null };
     },
 
     async signOut() {

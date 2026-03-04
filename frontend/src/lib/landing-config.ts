@@ -1,13 +1,17 @@
 export type ContentConfig = {
   hero: {
     video: string;
+    video_link: string;
     cta: string;
+    cta_text: string;
     headline: string;
   };
   showcase: Array<{ video: string; link: string; thumb: string }>;
   ecosystem: Array<{ name: string; logo: string; link: string }>;
   brains: Array<{ name: string; pos: string; img: string }>;
   brand: { company: string; address: string; email: string };
+  header: { logo_url: string };
+  contact: { whatsapp_number: string; whatsapp_message: string };
 };
 
 export type TestimonyItem = {
@@ -18,6 +22,7 @@ export type TestimonyItem = {
   product_name?: string;
   product_thumb?: string;
   created_at?: string;
+  submission_note?: string;
 };
 
 declare global {
@@ -71,6 +76,14 @@ function mergeContentConfig(parsed: Partial<ContentConfig>): ContentConfig {
       ...defaultContentConfig.brand,
       ...(parsed.brand || {}),
     },
+    header: {
+      ...defaultContentConfig.header,
+      ...(parsed.header || {}),
+    },
+    contact: {
+      ...defaultContentConfig.contact,
+      ...(parsed.contact || {}),
+    },
     showcase: Array.isArray(parsed.showcase) && parsed.showcase.length > 0
       ? parsed.showcase
       : defaultContentConfig.showcase,
@@ -86,7 +99,9 @@ function mergeContentConfig(parsed: Partial<ContentConfig>): ContentConfig {
 export const defaultContentConfig: ContentConfig = {
   hero: {
     video: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-    cta: "/order-form/login.html",
+    video_link: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+    cta: "/order-form/customer-dashboard.html",
+    cta_text: "START PROJECT",
     headline: "WE SHAPE CULTURE NOT JUST CONTENT",
   },
   showcase: [
@@ -132,6 +147,13 @@ export const defaultContentConfig: ContentConfig = {
     company: "Yougency Studio",
     address: "Jakarta, Indonesia",
     email: "hello@yougency.studio",
+  },
+  header: {
+    logo_url: "",
+  },
+  contact: {
+    whatsapp_number: "6281234567890",
+    whatsapp_message: "Hello Yougency Studio, I'm interested in starting a project!",
   },
 };
 

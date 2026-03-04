@@ -167,6 +167,14 @@
     </div>
 
     <script>
+            window.addEventListener('message', (event) => {
+                if (event.origin !== window.location.origin) return;
+                const payload = event.data || {};
+                if (payload.type === 'yougency_oauth_complete' && payload.target) {
+                    window.location.href = payload.target;
+                }
+            });
+
             // Check if user already logged in via Supabase, redirect if owner
             (async function () {
                 if (typeof Supabase === 'undefined') return;

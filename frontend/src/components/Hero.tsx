@@ -32,7 +32,9 @@ function ParticleBackground(props: any) {
 
 type HeroConfig = {
     video?: string;
+    video_link?: string;
     cta?: string;
+    cta_text?: string;
     headline?: string;
 };
 
@@ -47,7 +49,10 @@ const Hero = ({ hero }: HeroProps) => {
     const words = headline.split(/\s+/).filter(Boolean);
     const lineA = words.slice(0, Math.max(1, Math.ceil(words.length / 2))).join(' ');
     const lineB = words.slice(Math.max(1, Math.ceil(words.length / 2))).join(' ') || lineA;
-    const ctaHref = hero?.cta || '/order-form/login.html';
+    const ctaTarget = (hero?.cta || '/order-form/customer-dashboard.html').trim();
+    const ctaHref = `/order-form/login.html?autogoogle=1&next=${encodeURIComponent(ctaTarget)}`;
+    const ctaLabel = (hero?.cta_text || 'START PROJECT').trim();
+    const videoLink = (hero?.video_link || hero?.video || '').trim();
     const heroVideo = hero?.video || 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
 
     useEffect(() => {
@@ -102,7 +107,7 @@ const Hero = ({ hero }: HeroProps) => {
                             borderRadius: '50px'
                         }}
                     >
-                        <span className="relative z-10 group-hover:text-black transition-colors mix-blend-difference">Start Project</span>
+                        <span className="relative z-10 group-hover:text-black transition-colors mix-blend-difference">{ctaLabel}</span>
                         <div className="absolute inset-0 bg-white transform translate-y-full group-hover:translate-y-0 transition-transform duration-500 ease-out z-0"></div>
                     </a>
                 </div>
@@ -113,15 +118,27 @@ const Hero = ({ hero }: HeroProps) => {
                     <div className="absolute top-4 left-4 z-20 px-3 py-1 bg-black/60 backdrop-blur-md rounded-full text-xs font-bold border border-white/20 text-white uppercase tracking-widest">
                         Highlight Showcase
                     </div>
-                    <video
-                        autoPlay
-                        muted
-                        loop
-                        playsInline
-                        className="w-full h-full object-cover filter brightness-75 hover:brightness-100 transition-all duration-700"
-                    >
-                        <source src={heroVideo} type="video/mp4" />
-                    </video>
+                    {videoLink ? (
+                        <a href={videoLink} className="block w-full h-full" target="_blank" rel="noreferrer">
+                            <video
+                                src={heroVideo}
+                                autoPlay
+                                muted
+                                loop
+                                playsInline
+                                className="w-full h-full object-cover filter brightness-75 hover:brightness-100 transition-all duration-700"
+                            />
+                        </a>
+                    ) : (
+                        <video
+                            src={heroVideo}
+                            autoPlay
+                            muted
+                            loop
+                            playsInline
+                            className="w-full h-full object-cover filter brightness-75 hover:brightness-100 transition-all duration-700"
+                        />
+                    )}
                 </div>
             </div>
         </section>

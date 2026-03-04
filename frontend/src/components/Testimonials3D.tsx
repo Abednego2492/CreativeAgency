@@ -71,6 +71,9 @@ const Testimonials3D = ({ items }: Props) => {
                 </div>
                 <p className="text-[10px] uppercase tracking-widest text-purple-400 mb-3">{item.product_name || '-'}</p>
                 <p className="text-sm text-gray-200 leading-relaxed">"{item.comment || '-'}"</p>
+                {item.submission_note ? (
+                  <p className="text-[10px] uppercase tracking-widest text-gray-500 mt-3">{item.submission_note}</p>
+                ) : null}
               </div>
             </div>
           </SwiperSlide>
