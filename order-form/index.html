@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YOUGENCY - Content Order Platform</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet">
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+
+<body class="bg-black text-white font-sans">
+    <!-- App Container -->
+    <div id="app"></div>
+
+    <!-- Modal Container -->
+    <div id="modal-container"></div>
+
+    <!-- Toast Container -->
+    <div id="toast-container"></div>
+
+    <!-- Scripts -->
+    <script src="config.js"></script>
+    <script src="modules/core/state-manager.js"></script>
+    <script src="modules/core/event-bus.js"></script>
+    <script src="modules/core/router.js"></script>
+
+    <!-- Services -->
+    <script src="services/api-service.js"></script>
+    <script src="services/storage-service.js"></script>
+    <script src="services/validation-service.js"></script>
+    <script src="services/supabase-client.js"></script>
+
+    <!-- Components -->
+    <script src="modules/login.js"></script>
+    <script src="modules/customer-dashboard.js"></script>
+    <script src="modules/order-content.js"></script>
+    <script src="modules/order-form/order-form.js"></script>
+    <script src="modules/influencer-selector/influencer-selector.js"></script>
+    <script src="modules/pricing-cart/pricing-cart.js"></script>
+    <script src="modules/payment/payment.js"></script>
+    <script src="modules/order-success.js"></script>
+    <script src="modules/orders-history.js"></script>
+    <script src="modules/analytics/analytics-dashboard.js"></script>
+
+    <!-- Main App -->
+    <script src="app.js"></script>
+</body>
+
+</html>

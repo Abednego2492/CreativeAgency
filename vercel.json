@@ -1,0 +1,8 @@
+{
+    "rewrites": [
+        {
+            "source": "/((?!order-form/|frontend/|services/).*)",
+            "destination": "/index.html"
+        }
+    ]
+}

@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Build artifacts
+dist/
+build/
+coverage/
+
+# Logs and debug outputs
+*.log
+frontend/build_output.txt
+frontend/build_error.txt
+frontend/build_error_utf8.txt
+
+# Vercel local metadata
+.vercel/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+*.tmp

@@ -1,0 +1,2129 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Customer Dashboard - Yougency Studio</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Space Grotesk -->
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet">
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['"Space Grotesk"', 'sans-serif'] },
+                    colors: { 'agency-purple': '#6D28D9', 'agency-black': '#0f0f0f' }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #050505;
+            color: white;
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .tab-active {
+            border-bottom: 2px solid #a855f7;
+            color: #a855f7;
+            font-weight: bold;
+        }
+
+        .tab-inactive {
+            color: #6b7280;
+        }
+
+        /* Pagination Stepper */
+        .step-active {
+            background-color: #a855f7;
+            color: white;
+            border-color: #a855f7;
+        }
+
+        .step-inactive {
+            background-color: transparent;
+            color: #6b7280;
+            border-color: #374151;
+        }
+
+        .step-completed {
+            background-color: #4b5563;
+            color: white;
+            border-color: #4b5563;
+        }
+    </style>
+
+    <!-- Supabase Integration -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="config.js"></script>
+    <script src="services/supabase-client.js"></script>
+
+    <script>
+        // Auth Guard + application state
+        let PRODUCTS = [];
+        let ORDERS = [];
+        const ORDER_STATUS_META = {
+            pending_payment: { label: 'Pending Payment', color: 'yellow' },
+            waiting_confirmation: { label: 'Waiting Confirmation', color: 'blue' },
+            process: { label: 'Processing', color: 'purple' },
+            request_revision: { label: 'Requesting Revision', color: 'red' },
+            need_action: { label: 'Need Your Review', color: 'blue' },
+            need_action_revisi: { label: 'Need Your Review (Revisi)', color: 'red' },
+            completed: { label: 'Completed', color: 'green' },
+            accepted: { label: 'Waiting Final Link', color: 'blue' },
+            rejected: { label: 'Rejected', color: 'red' },
+        };
+
+        function canAcceptCurrentDraft(order) {
+            if (!order) return false;
+            const shippingEnabled = !!order.sampleShipping?.enabled;
+            const hasResi = !!String(order.sampleShipping?.resiNumber || '').trim();
+            return !(shippingEnabled && !hasResi);
+        }
+
+        function getOrderTimelineStep(orderStatus) {
+            if (orderStatus === 'completed') return 5;
+            if (orderStatus === 'accepted') return 4;
+            if (orderStatus === 'need_action' || orderStatus === 'need_action_revisi') return 3;
+            if (orderStatus === 'process' || orderStatus === 'request_revision') return 2;
+            if (orderStatus === 'pending_payment' || orderStatus === 'waiting_confirmation') return 1;
+            return 0;
+        }
+
+        function renderOrderTimeline(order) {
+            if (!order || order.order_status === 'rejected') return '';
+            const currentStep = getOrderTimelineStep(order.order_status);
+            const steps = [
+                { key: 1, label: 'Submitted' },
+                { key: 2, label: 'Production' },
+                { key: 3, label: 'Review' },
+                { key: 4, label: 'Waiting Final' },
+                { key: 5, label: 'Completed' }
+            ];
+
+            const points = steps.map((s, idx) => {
+                const done = currentStep > s.key;
+                const active = currentStep === s.key;
+                const pointClass = done ? 'bg-green-500 border-green-500' : (active ? 'bg-purple-500 border-purple-500' : 'bg-black border-white/20');
+                const textClass = done || active ? 'text-white' : 'text-gray-500';
+                const lineClass = currentStep > s.key ? 'bg-green-500/80' : 'bg-white/10';
+                return `
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center">
+                            <span class="w-3 h-3 rounded-full border ${pointClass}"></span>
+                            ${idx < steps.length - 1 ? `<span class="flex-1 h-[2px] ${lineClass} mx-1"></span>` : ''}
+                        </div>
+                        <p class="mt-1 text-[9px] uppercase tracking-widest ${textClass} truncate">${s.label}</p>
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div class="mt-4 bg-white/5 border border-white/10 rounded-xl p-3">
+                    <p class="text-[10px] text-gray-400 uppercase tracking-widest mb-2 font-bold">Progress Timeline</p>
+                    <div class="flex items-start">${points}</div>
+                </div>
+            `;
+        }
+
+        function mapCustomerOrderRow(row) {
+            const step2 = row.form_step_2_data || {};
+            const step3 = row.form_step_3_data || {};
+            const review = Array.isArray(row.review) ? row.review[0] : row.review;
+            const statusInfo = ORDER_STATUS_META[row.order_status] || { label: row.order_status || 'Unknown', color: 'gray' };
+            const revisionCount = Number(row.revision_count || 0);
+            const maxRevisionCount = Number(row.max_revision_count || 1);
+            return {
+                ...row,
+                id: row.id,
+                status: row.order_status,
+                statusLabel: statusInfo.label,
+                statusColor: statusInfo.color,
+                productName: row.product ? row.product.name : 'Unknown Product',
+                duration: row.selected_duration,
+                delivery: row.selected_delivery,
+                price: Number(row.total_price || 0),
+                preUrl: row.pre_url_link || null,
+                preRevisiUrl: row.pre_revisi_link || null,
+                reviewRating: Number(review?.rating || 0),
+                reviewComment: review?.comment || null,
+                reviewAuto: !!review?.is_auto_rated,
+                revisiQuota: Math.max(maxRevisionCount - revisionCount, 0),
+                buyerGuidanceClauses: step3.buyer_guidance_clauses || [],
+                sampleShipping: {
+                    enabled: !!step2.sample_shipping_enabled,
+                    resiNumber: step2.sample_shipping_resi || null,
+                    proofImage: step2.sample_shipping_proof || null,
+                    shippingStatus: step2.sample_shipping_status || (step2.sample_shipping_resi ? 'shipped' : 'pending'),
+                    ownerAcceptedAt: step2.sample_owner_accepted_at || null,
+                    ownerAcceptImage: step2.sample_owner_accept_image || null,
+                    ownerAcceptNotes: step2.sample_owner_accept_notes || null
+                },
+                sampleReturn: {
+                    enabled: !!step2.sample_return_enabled,
+                    returnAddress: step2.return_address || null,
+                    returnStatus: step2.sample_return_status || 'pending',
+                    returnResiNumber: step2.return_resi_number || null
+                }
+            };
+        }
+
+        async function checkAuth() {
+            if (typeof Supabase === 'undefined') return;
+            const user = await window.Supabase.getCurrentUser();
+
+            if (!user) {
+                window.location.href = 'login.html';
+                return;
+            }
+
+            try {
+                const { data: profile } = await window.supabaseClient
+                    .from('users')
+                    .select('role')
+                    .eq('id', user.id)
+                    .maybeSingle();
+                const role = profile?.role || user?.user_metadata?.role || user?.app_metadata?.role;
+                if (role && ['owner', 'admin', 'super_admin', 'agency', 'editor', 'viewer'].includes(role)) {
+                    window.location.href = 'agency-dashboard.html';
+                    return;
+                }
+            } catch (e) {
+                console.warn('Role check failed in checkAuth()', e);
+            }
+        }
+        checkAuth();
+
+        // helpers to load data from Supabase
+        async function loadCatalog() {
+            try {
+                // Use standard supabase client to perform a join and get category names
+                const { data: productsData, error: productsError } = await window.supabaseClient
+                    .from('products')
+                    .select('*, categories(name)')
+                    .eq('is_active', true)
+                    .order('created_at', { ascending: true });
+
+                if (productsError) throw productsError;
+
+                // Map the database data to the structure expected by the render function
+                if (productsData) {
+                    PRODUCTS = productsData.map(p => ({
+                        id: p.id,
+                        name: p.name,
+                        desc: p.description,
+                        price: Number(p.base_price || 0),
+                        img: p.image_url,
+                        video: p.preview_video_url || '',
+                        durasiOptions: Object.keys(p.durasi_options || {}).filter(k => p.durasi_options[k]),
+                        deliveryOptions: Object.keys(p.delivery_options || {}).filter(k => p.delivery_options[k]),
+                        cat: p.categories ? p.categories.name : 'Uncategorized',
+                        tag: p.is_top_recommended ? 'Top Recommended' : ''
+                    }));
+                } else {
+                    PRODUCTS = [];
+                }
+
+                renderCategoryFilters();
+                renderCatalog();
+            } catch (e) {
+                console.error('Failed to load products from database', e);
+                if (Array.isArray(FALLBACK_PRODUCTS) && FALLBACK_PRODUCTS.length > 0) {
+                    PRODUCTS = FALLBACK_PRODUCTS;
+                    renderCategoryFilters();
+                    renderCatalog();
+                } else {
+                    PRODUCTS = [];
+                    const container = document.getElementById('catalog-container');
+                    if (container) {
+                        container.innerHTML = `<div class="col-span-full p-12 text-center text-gray-500 border border-white/10 border-dashed rounded-2xl uppercase tracking-widest text-sm">Error loading products. Check the console for details.</div>`;
+                    }
+                }
+            }
+        }
+
+        async function loadOrders() {
+            try {
+                const user = await window.Supabase.getCurrentUser();
+                if (!user) return;
+
+                const { data: ordersData, error: ordersError } = await window.supabaseClient
+                    .from('orders')
+                    .select('*, product:products(name,image_url), review:order_reviews(rating,comment,is_auto_rated,created_at)')
+                    .eq('user_id', user.id)
+                    .order('created_at', { ascending: false });
+
+                if (ordersError) throw ordersError;
+
+                if (ordersData) {
+                    ORDERS = ordersData
+                        .filter(o => !['draft', 'draft_payment'].includes(o.order_status))
+                        .map(mapCustomerOrderRow);
+                } else {
+                    ORDERS = [];
+                }
+            } catch (e) {
+                console.error('Failed to load orders from database', e);
+                ORDERS = [];
+            }
+        }
+
+        // helper to update a single order both locally and in Supabase
+        async function patchOrder(id, updates) {
+            try {
+                const existing = ORDERS.find(o => o.id === id);
+                if (!existing) throw new Error('Order not found in local state');
+
+                const payload = { updated_at: new Date().toISOString() };
+
+                if (typeof updates.order_status === 'string') payload.order_status = updates.order_status;
+                if (typeof updates.status === 'string') payload.order_status = updates.status;
+                if (typeof updates.revision_brief === 'string' || updates.revision_brief === null) payload.revision_brief = updates.revision_brief;
+                if (typeof updates.revision_count === 'number') payload.revision_count = updates.revision_count;
+
+                const linkFields = ['pre_url_link', 'pre_revisi_link', 'final_url_link', 'final_revisi_url_link'];
+                linkFields.forEach((key) => {
+                    if (Object.prototype.hasOwnProperty.call(updates, key)) payload[key] = updates[key];
+                });
+
+                if (updates.sampleShipping || updates.sampleReturn) {
+                    const s2 = { ...(existing.form_step_2_data || {}) };
+                    if (updates.sampleShipping) {
+                        if (Object.prototype.hasOwnProperty.call(updates.sampleShipping, 'resiNumber')) s2.sample_shipping_resi = updates.sampleShipping.resiNumber || null;
+                        if (Object.prototype.hasOwnProperty.call(updates.sampleShipping, 'proofImage')) s2.sample_shipping_proof = updates.sampleShipping.proofImage || null;
+                        if (Object.prototype.hasOwnProperty.call(updates.sampleShipping, 'shippingStatus')) s2.sample_shipping_status = updates.sampleShipping.shippingStatus || null;
+                        if (updates.sampleShipping.shippedAt) s2.sample_shipping_shipped_at = updates.sampleShipping.shippedAt;
+                    }
+                    if (updates.sampleReturn) {
+                        if (Object.prototype.hasOwnProperty.call(updates.sampleReturn, 'returnStatus')) s2.sample_return_status = updates.sampleReturn.returnStatus || null;
+                        if (Object.prototype.hasOwnProperty.call(updates.sampleReturn, 'returnResiNumber')) s2.return_resi_number = updates.sampleReturn.returnResiNumber || null;
+                        if (updates.sampleReturn.returnReceivedAt) s2.return_received_at = updates.sampleReturn.returnReceivedAt;
+                        if (updates.sampleReturn.customerConfirmedAt) s2.return_customer_confirmed_at = updates.sampleReturn.customerConfirmedAt;
+                    }
+                    payload.form_step_2_data = s2;
+                }
+
+                const { data, error } = await window.supabaseClient
+                    .from('orders')
+                    .update(payload)
+                    .eq('id', id)
+                    .select('*, product:products(name,image_url), review:order_reviews(rating,comment,is_auto_rated,created_at)')
+                    .single();
+                if (error) throw error;
+                const idx = ORDERS.findIndex(o => o.id === id);
+                if (idx !== -1) {
+                    ORDERS[idx] = mapCustomerOrderRow(data);
+                }
+                return ORDERS[idx];
+            } catch (e) {
+                console.error('patchOrder error', e);
+            }
+        }
+
+        window.logoutUser = async () => {
+            if (typeof Supabase !== 'undefined') await window.Supabase.signOut();
+            localStorage.removeItem('current_user');
+            localStorage.removeItem('auth_token');
+            localStorage.removeItem('yougency_user');
+            window.location.href = 'login.html';
+        };
+    </script>
+</head>
+
+<body class="font-sans antialiased text-white min-h-screen flex flex-col pt-20">
+    <!-- STATIC HEADER -->
+        <header class="fixed top-0 left-0 w-full z-50 glass-panel">
+            <div class="max-w-screen-2xl mx-auto px-6 h-20 flex items-center justify-between">
+                <div class="flex items-center gap-4 cursor-pointer" onclick="switchMainTab('catalog')">
+                    <div
+                        class="w-10 h-10 rounded-full bg-gradient-to-br from-purple-600 to-black border border-white/20 flex items-center justify-center">
+                        <span class="font-bold text-xl">Y</span>
+                    </div>
+                    <h1 class="text-xl font-bold uppercase tracking-wider hidden sm:block">Yougency.</h1>
+                </div>
+                <!-- Menus -->
+                    <nav class="flex gap-4 md:gap-8 items-center text-sm uppercase tracking-widest font-semibold">
+                        <button onclick="switchMainTab('catalog')" id="tab-catalog"
+                            class="tab-active hover:text-purple-400 pb-1 transition-colors">Catalog</button><button
+                            onclick="switchMainTab('monitoring')" id="tab-monitoring"
+                            class="tab-inactive hover:text-purple-400 pb-1 transition-colors">Monitoring</button><a
+                            href="javascript:void(0)" onclick="logoutUser()"
+                            class="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-purple-600 rounded-lg transition-colors border border-white/10"><i
+                                class="ph-bold ph-sign-out"></i><span class="hidden sm:inline">Logout</span></a>
+                    </nav>
+            </div>
+        </header>
+        <main class="flex-grow p-6 max-w-screen-2xl mx-auto w-full relative">
+            <!-- ============================================== -->
+                <!-- 1. CATALOG TAB SECTION -->
+                    <!-- ============================================== -->
+                        <section id="catalog-section" class="block animate-fade-in fade-in-up">
+                            <div class="mb-10">
+                                <h2 class="text-3xl font-bold mb-2 uppercase">Content Catalog</h2>
+                                <p class="text-gray-400">Pilih kategori dan pesan pembuatan konten viral Anda.</p>
+                                <div class="flex gap-4 mt-6 overflow-x-auto pb-4 no-scrollbar" id="category-filters">
+                                    <!-- Dynamic categories will be injected here -->
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
+                                id="catalog-container">
+                                <!-- Products will be generated here -->
+                            </div>
+                        </section>
+                                <!-- ============================================== -->
+                                    <!-- 2. ORDER WIZARD SECTION -->
+                                        <!-- ============================================== -->
+                                    <section id="order-section" class="hidden animate-fade-in fade-in-up">
+                                            <!-- FORM PAGINATION HEADER -->
+                                            <div
+                                                class="mb-8 border-b border-white/10 pb-6 sticky top-20 bg-[#050505]/95 backdrop-blur-md z-40 pt-4 -mt-4">
+                                                <div class="flex justify-between items-end mb-4">
+                                                    <div>
+                                                        <h2
+                                                            class="text-3xl font-bold uppercase text-white tracking-widest">
+                                                            Order Setup Wizard</h2>
+                                                        <p class="text-purple-400 uppercase tracking-widest text-sm mt-1"
+                                                            id="wizard-product-name">Product Title</p>
+                                                    </div><button onclick="switchMainTab('catalog')"
+                                                        class="px-4 py-2 border border-white/20 rounded-lg hover:bg-white/10 text-xs font-bold uppercase transition-colors">Cancel
+                                                        Order </button>
+                                                </div>
+                                                <div
+                                                    class="flex items-center gap-2 md:gap-4 overflow-x-auto pb-2 no-scrollbar">
+                                                    <div id="step-nav-1"
+                                                        class="flex-1 flex flex-col pt-2 border-t-4 border-purple-600 text-purple-400 min-w-[120px]">
+                                                        <span
+                                                            class="text-[10px] font-bold uppercase tracking-widest">Step
+                                                            1</span><span class="text-sm font-bold truncate">Content
+                                                            Brief</span>
+                                                    </div>
+                                                    <div id="step-nav-2"
+                                                        class="flex-1 flex flex-col pt-2 border-t-4 border-gray-700 text-gray-500 min-w-[120px]">
+                                                        <span
+                                                            class="text-[10px] font-bold uppercase tracking-widest">Step
+                                                            2</span><span
+                                                            class="text-sm font-bold truncate">Specification</span>
+                                                    </div>
+                                                    <div id="step-nav-3"
+                                                        class="flex-1 flex flex-col pt-2 border-t-4 border-gray-700 text-gray-500 min-w-[120px]">
+                                                        <span
+                                                            class="text-[10px] font-bold uppercase tracking-widest">Step
+                                                            3</span><span
+                                                            class="text-sm font-bold truncate">Guidance</span>
+                                                    </div>
+                                                    <div id="step-nav-4"
+                                                        class="flex-1 flex flex-col pt-2 border-t-4 border-gray-700 text-gray-500 min-w-[120px]">
+                                                        <span
+                                                            class="text-[10px] font-bold uppercase tracking-widest">Step
+                                                            4</span><span
+                                                            class="text-sm font-bold truncate">Payment</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <!-- STEP 1: Content Brief -->
+                                                <div id="wizard-step-1"
+                                                    class="glass-panel p-8 rounded-2xl max-w-4xl mx-auto block mb-24">
+                                                    <h3
+                                                        class="text-2xl font-bold uppercase mb-6 text-white border-b border-white/10 pb-4">
+                                                        Step 1: Content Brief</h3>
+                                                    <div class="space-y-6">
+                                                        <div class="space-y-2"><label
+                                                                class="text-xs uppercase font-bold text-gray-400">Content
+                                                                Description & Brief</label><textarea id="val-brief"
+                                                                rows="6" maxlength="5000"
+                                                                class="w-full bg-black border border-white/20 rounded-lg p-4 text-white focus:outline-none focus:border-purple-500 text-sm"
+                                                                placeholder="Jelaskan secara detail ekspektasi storyline, goals, dan pesan yang ingin disampaikan (Max 5000 chars)..."></textarea>
+                                                            <p class="text-right text-[10px] text-gray-500"
+                                                                id="brief-counter">0 / 5000</p>
+                                                        </div>
+                                                        <div class="space-y-2"><label
+                                                                class="text-xs uppercase font-bold text-gray-400">URL
+                                                                Media / Asset Reference</label>
+                                                            <p class="text-xs text-gray-500 mb-2">Google Drive,
+                                                                Dropbox,
+                                                                Moodboard URLs.</p><input type="url" id="val-media-url"
+                                                                class="w-full bg-black border border-white/20 rounded-lg p-4 text-white focus:outline-none focus:border-purple-500 text-sm"
+                                                                placeholder="https://drive.google.com/...">
+                                                        </div>
+                                                    </div>
+                                                    <div class="mt-8 flex justify-end"><button onclick="goToStep(2)"
+                                                            class="px-8 py-3 bg-white text-black rounded-xl font-bold uppercase hover:bg-gray-200 transition-colors">Next
+                                                            Step <i class="ph-bold ph-arrow-right ml-2"></i></button>
+                                                    </div>
+                                                </div>
+                                                <!-- STEP 2: Content Specification -->
+                                                    <div id="wizard-step-2"
+                                                        class="glass-panel p-8 rounded-2xl max-w-4xl mx-auto hidden mb-24">
+                                                        <h3
+                                                            class="text-2xl font-bold uppercase mb-6 text-white border-b border-white/10 pb-4">
+                                                            Step 2: Content Specification</h3>
+                                                        <div class="space-y-8">
+                                                            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                                                <!-- Duration -->
+                                                                    <div class="space-y-2"><label
+                                                                            class="text-xs uppercase font-bold text-gray-400">Pilih
+                                                                            Waktu Durasi Konten</label><select
+                                                                            id="val-duration"
+                                                                            class="w-full bg-black border border-white/20 rounded-lg p-4 text-white focus:outline-none focus:border-purple-500 appearance-none">
+                                                                            <option value="30s">30 Detik (Standard)
+                                                                            </option>
+                                                                            <option value="60s">60 Detik</option>
+                                                                        </select></div>
+                                                                    <!-- Delivery -->
+                                                                        <div class="space-y-2"><label
+                                                                                class="text-xs uppercase font-bold text-gray-400">Pilih
+                                                                                Waktu Delivery Konten</label><select
+                                                                                id="val-delivery"
+                                                                                onchange="calculatePrice()"
+                                                                                class="w-full bg-black border border-white/20 rounded-lg p-4 text-white focus:outline-none focus:border-purple-500 appearance-none">
+                                                                                <option value="3d">3 Hari (Standard
+                                                                                    Delivery) - IDR 0</option>
+                                                                                <option value="2d">2 Hari (Fast
+                                                                                    Delivery) - Additional IDR 100.000
+                                                                                </option>
+                                                                                <option value="1d">1 Hari (Super
+                                                                                    Delivery) - Additional IDR 200.000
+                                                                                </option>
+                                                                                <option value="12h">12 Jam (Instant
+                                                                                    Delivery) - Additional IDR 500.000
+                                                                                </option>
+                                                                            </select></div>
+                                                                    <div class="space-y-2"><label
+                                                                            class="text-xs uppercase font-bold text-gray-400">Gender
+                                                                            Talent (Optional)</label><select
+                                                                            id="val-talent-gender"
+                                                                            class="w-full bg-black border border-white/20 rounded-lg p-4 text-white focus:outline-none focus:border-purple-500 appearance-none">
+                                                                            <option value="">No Preference</option>
+                                                                            <option value="female">Female</option>
+                                                                            <option value="male">Male</option>
+                                                                            <option value="mixed">Mixed / Flexible</option>
+                                                                        </select></div>
+                                                            </div>
+                                                            <!-- CHECKBOX 1: Sample Shipping Confirmation (Optional) -->
+                                                                -->
+                                                                <div
+                                                                    class="space-y-4 border border-white/10 p-6 rounded-xl bg-black/50">
+                                                                    <div class="flex items-start gap-4 cursor-pointer hover:bg-white/5 p-3 rounded-lg transition-colors"
+                                                                        onclick="toggleSampleShipping()">
+                                                                        <div class="pt-0.5"><input type="checkbox"
+                                                                                id="chk-sample-shipping"
+                                                                                class="w-5 h-5 accent-purple-600 rounded cursor-pointer">
+                                                                        </div>
+                                                                        <div><label
+                                                                                class="text-sm uppercase font-bold text-white block cursor-pointer">Saya
+                                                                                akan mengirimkan sample produk / aset
+                                                                                fisik kepada tim</label>
+                                                                            <p
+                                                                                class="text-xs text-gray-500 mt-1 uppercase tracking-widest">
+                                                                                (Optional) Centang jika Anda ingin
+                                                                                mengirimkan barang fisik untuk keperluan
+                                                                                produksi konten.</p>
+                                                                        </div>
+                                                                    </div>
+                                                                    <!-- Dynamic Warning Messages -->
+                                                                        <div id="item-warning-yes"
+                                                                            class="hidden mt-4 p-4 border-l-4 border-yellow-500 bg-yellow-500/10 text-yellow-500 font-bold uppercase tracking-wide text-xs">
+                                                                            <i
+                                                                                class="ph-fill ph-warning-circle text-lg mb-1 block"></i>WARNING:
+                                                                            Konten akan diproses sesuai waktu delivery
+                                                                            konten SETELAH barang sample atau aset fisik
+                                                                            diterima dengan baik oleh tim kami.
+                                                                        </div>
+                                                                        <div id="item-warning-no"
+                                                                            class="block mt-4 p-4 border-l-4 border-purple-500 bg-purple-500/10 text-purple-400 font-bold uppercase tracking-wide text-xs">
+                                                                            <i
+                                                                                class="ph-fill ph-info text-lg mb-1 block"></i>HIGHLIGHTS:
+                                                                            Konten akan diproses langsung setelah
+                                                                            pembayaran berhasil diterima oleh tim kami.
+                                                                        </div>
+                                                                        <!-- Shipping Details (shown when Checkbox 1 -->
+                                                                            checked) -->
+                                                                            <div id="sample-shipping-fields"
+                                                                                class="hidden space-y-4 mt-4 pt-4 border-t border-white/10 animate-fade-in">
+                                                                                <div class="space-y-2"><label
+                                                                                        class="text-xs uppercase font-bold text-gray-400 tracking-widest">Nomor
+                                                                                        Resi Pengiriman</label><input
+                                                                                        type="text" id="val-sample-resi"
+                                                                                        class="w-full bg-black border border-white/20 rounded-lg p-4 text-white focus:outline-none focus:border-purple-500 text-sm font-mono"
+                                                                                        placeholder="Masukkan nomor resi pengiriman...">
+                                                                                </div>
+                                                                                <div class="space-y-2"><label
+                                                                                        class="text-xs uppercase font-bold text-gray-400 tracking-widest">Upload
+                                                                                        Bukti Pengiriman
+                                                                                        (Optional)</label>
+                                                                                    <p
+                                                                                        class="text-[10px] text-gray-500 uppercase tracking-widest">
+                                                                                        Format: gambar akan otomatis
+                                                                                        dikompresi ke WebP max 200KB</p>
+                                                                                    <input type="file"
+                                                                                        id="val-sample-proof"
+                                                                                        accept="image/*"
+                                                                                        onchange="previewSampleProof(this)"
+                                                                                        class="w-full bg-black border border-white/20 rounded-lg p-3 text-white text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:uppercase file:font-semibold file:bg-purple-600 file:text-white hover:file:bg-purple-700">
+                                                                                    <div id="sample-proof-preview"
+                                                                                        class="hidden mt-2"><img
+                                                                                            id="sample-proof-img"
+                                                                                            class="w-32 h-32 object-cover rounded-lg border border-white/20">
+                                                                                        <p class="text-[10px] text-green-400 mt-1 font-bold uppercase"
+                                                                                            id="sample-proof-size"></p>
+                                                                                    </div>
+                                                                                </div>
+                                                                            </div>
+                                                                </div>
+                                                                <!-- CHECKBOX 2: Return Physical Asset (Optional) -->
+                                                                    <div id="sample-return-section"
+                                                                        class="hidden space-y-4 border border-white/10 p-6 rounded-xl bg-black/50 animate-fade-in">
+                                                                        <div class="flex items-start gap-4 cursor-pointer hover:bg-white/5 p-3 rounded-lg transition-colors"
+                                                                            onclick="toggleSampleReturn()">
+                                                                            <div class="pt-0.5"><input type="checkbox"
+                                                                                    id="chk-sample-return"
+                                                                                    class="w-5 h-5 accent-purple-600 rounded cursor-pointer">
+                                                                            </div>
+                                                                            <div><label
+                                                                                    class="text-sm uppercase font-bold text-white block cursor-pointer">Apakah
+                                                                                    barang sampel atau aset fisik anda
+                                                                                    ingin dikembalikan setelah project
+                                                                                    ini selesai?</label>
+                                                                                <p
+                                                                                    class="text-xs text-gray-500 mt-1 uppercase tracking-widest">
+                                                                                    (Optional) Centang jika Anda ingin
+                                                                                    barang sample/aset fisik
+                                                                                    dikembalikan.</p>
+                                                                            </div>
+                                                                        </div>
+                                                                        <!-- Return Address (shown when Checkbox 2 -->
+                                                                            checked) -->
+                                                                            <div id="sample-return-fields"
+                                                                                class="hidden space-y-2 mt-4 pt-4 border-t border-white/10 animate-fade-in">
+                                                                                <label
+                                                                                    class="text-xs uppercase font-bold text-gray-400 tracking-widest">Alamat
+                                                                                    Lengkap
+                                                                                    Pengembalian</label><textarea
+                                                                                    id="val-return-address" rows="4"
+                                                                                    class="w-full bg-black border border-white/20 rounded-lg p-4 text-white focus:outline-none focus:border-purple-500 text-sm"
+                                                                                    placeholder="Masukkan alamat lengkap untuk pengembalian barang (nama penerima, alamat, kota, kode pos, no HP)..."></textarea>
+                                                                            </div>
+                                                                    </div>
+                                                                    <!-- Talent Creator -->
+                                                                        <div
+                                                                            class="space-y-2 opacity-50 relative pointer-events-none border border-white/10 p-6 rounded-xl">
+                                                                            <div
+                                                                                class="absolute inset-0 bg-black/40 z-10 flex items-center justify-center">
+                                                                                <span
+                                                                                    class="bg-black border border-white/20 px-3 py-1 rounded text-xs uppercase font-bold tracking-widest text-gray-400">Disabled
+                                                                                    Temporarily</span>
+                                                                            </div><label
+                                                                                class="text-xs uppercase font-bold text-gray-400">Pilih
+                                                                                Talent Creator (Optional)</label><select
+                                                                                disabled
+                                                                                class="w-full bg-black border border-white/20 rounded-lg p-4 text-gray-500 appearance-none">
+                                                                                <option>No Specific Talent</option>
+                                                                                <option>Creator A (+ IDR 500k)</option>
+                                                                            </select>
+                                                                        </div>
+                                                                        <!-- Pricing Estimation -->
+                                                                            <div
+                                                                                class="bg-white/5 p-6 rounded-xl border border-white/10 mt-8">
+                                                                                <h4
+                                                                                    class="text-sm font-bold uppercase mb-4 text-gray-400 tracking-widest border-b border-white/10 pb-2">
+                                                                                    Price Cost Detail</h4>
+                                                                                <div class="space-y-2 text-sm">
+                                                                                    <div class="flex justify-between">
+                                                                                        <span
+                                                                                            class="text-gray-400">Product
+                                                                                            Base Price</span><span
+                                                                                            class="font-bold font-mono"
+                                                                                            id="calc-base">IDR 0</span>
+                                                                                    </div>
+                                                                                    <div class="flex justify-between">
+                                                                                        <span class="text-gray-400">Cost
+                                                                                            Delivery Content</span><span
+                                                                                            class="font-bold font-mono text-purple-400"
+                                                                                            id="calc-delivery">+IDR
+                                                                                            0</span>
+                                                                                    </div>
+                                                                                    <div class="flex justify-between">
+                                                                                        <span
+                                                                                            class="text-gray-400">Special
+                                                                                            Cost Talent</span><span
+                                                                                            class="font-bold font-mono">+IDR
+                                                                                            0</span>
+                                                                                    </div>
+                                                                                </div>
+                                                                                <div
+                                                                                    class="flex justify-between items-center mt-6 pt-4 border-t border-white/10">
+                                                                                    <span
+                                                                                        class="font-bold uppercase tracking-widest">Final
+                                                                                        Price</span><span
+                                                                                        class="text-2xl font-bold font-mono text-white"
+                                                                                        id="calc-final">IDR 0</span>
+                                                                                </div>
+                                                                            </div>
+                                                        </div>
+                                                        <div class="mt-8 flex justify-between"><button
+                                                                onclick="goToStep(1)"
+                                                                class="px-8 py-3 border border-white/20 rounded-xl font-bold uppercase hover:bg-white/5 transition-colors text-sm">Back</button><button
+                                                                onclick="goToStep(3)"
+                                                                class="px-8 py-3 bg-white text-black rounded-xl font-bold uppercase hover:bg-gray-200 transition-colors">Next
+                                                                Step <i
+                                                                    class="ph-bold ph-arrow-right ml-2"></i></button>
+                                                        </div>
+                                                    </div>
+                                                    <!-- STEP 3: Buyer Guidance -->
+                                                        <div id="wizard-step-3"
+                                                            class="glass-panel p-8 rounded-2xl max-w-4xl mx-auto hidden mb-24">
+                                                            <h3 class="text-2xl font-bold uppercase mb-2 text-white">
+                                                                Step 3: Buyer Guidance</h3>
+                                                            <p
+                                                                class="text-purple-400 uppercase tracking-widest text-xs mb-8">
+                                                                PENTING ! Harap konfirmasi persetujuan di bawah ini.</p>
+                                                            <div class="space-y-6" id="buyer-guidance-list"></div>
+                                                            <div class="mt-8 flex justify-between"><button
+                                                                    onclick="goToStep(2)"
+                                                                    class="px-8 py-3 border border-white/20 rounded-xl font-bold uppercase hover:bg-white/5 transition-colors text-sm">Back</button><button
+                                                                    onclick="goToStepAndValidate3()"
+                                                                    class="px-8 py-3 bg-white text-black rounded-xl font-bold uppercase hover:bg-gray-200 transition-colors">Go
+                                                                    To Payment <i
+                                                                        class="ph-bold ph-credit-card ml-2"></i></button>
+                                                            </div>
+                                                        </div>
+                                                        <!-- STEP 4: Payment Page -->
+                                                            <div id="wizard-step-4"
+                                                                class="glass-panel p-8 rounded-2xl max-w-4xl mx-auto hidden mb-24 text-center">
+                                                                <h3
+                                                                    class="text-2xl font-bold uppercase mb-2 text-white">
+                                                                    Step 4: Secure Payment</h3>
+                                                                <p
+                                                                    class="text-gray-400 uppercase tracking-widest text-xs mb-8 border-b border-white/10 pb-6">
+                                                                    Finalisasi transaksi untuk memulai produksi pesanan
+                                                                    Anda.</p>
+                                                                <div
+                                                                    class="grid grid-cols-1 md:grid-cols-2 gap-8 text-left">
+                                                                    <div class="space-y-6">
+                                                                        <div
+                                                                            class="bg-white/5 border border-white/10 p-6 rounded-xl">
+                                                                            <p
+                                                                                class="text-xs uppercase font-bold text-gray-500 tracking-widest mb-1">
+                                                                                Amount to Pay</p>
+                                                                            <h2 class="text-4xl font-mono font-bold text-purple-400"
+                                                                                id="payment-final-amount">IDR 0 </h2>
+                                                                        </div>
+                                                                        <div class="bg-white p-6 rounded-xl flex items-center justify-center">
+                                                                            <div class="text-center">
+                                                                                <img id="payment-qris-img" class="hidden w-48 h-48 object-contain mx-auto">
+                                                                                <i id="payment-qris-icon" class="ph-bold ph-qr-code text-black text-[120px] mx-auto block leading-none"></i>
+                                                                                <p class="text-black font-bold uppercase text-xs tracking-widest mt-2 border-t border-gray-200 pt-2">
+                                                                                    Scan QRIS Here
+                                                                                </p>
+                                                                            </div>
+                                                                        </div>
+                                                                    </div>
+                                                                    <div class="space-y-6">
+                                                                        <div
+                                                                            class="bg-black/50 border border-white/10 p-6 rounded-xl">
+                                                                            <p
+                                                                                class="text-xs uppercase font-bold text-purple-500 tracking-widest mb-4">
+                                                                                Manual Transfer Info</p>
+                                                                            <div class="space-y-4">
+                                                                                <div>
+                                                                                    <p
+                                                                                        class="text-xs text-gray-500 uppercase tracking-widest">
+                                                                                        Account Name</p>
+                                                                                    <p
+                                                                                        class="text-lg font-bold text-white" id="payment-account-name">
+                                                                                        PT Yougency Creative Studio</p>
+                                                                                </div>
+                                                                                <div>
+                                                                                    <p
+                                                                                        class="text-xs text-gray-500 uppercase tracking-widest">
+                                                                                        <span id="payment-bank-name">Bank BCA</span> </p>
+                                                                                    <div
+                                                                                        class="flex justify-between items-center bg-black p-3 rounded-lg border border-white/10">
+                                                                                        <p
+                                                                                            class="text-xl font-mono font-bold text-white tracking-widest" id="payment-account-number">
+                                                                                            881 292 9912 </p><i
+                                                                                            class="ph-bold ph-copy text-gray-500 cursor-pointer hover:text-white"></i>
+                                                                                    </div>
+                                                                                </div>
+                                                                                <p id="payment-notes" class="text-xs text-gray-400"></p>
+                                                                            </div>
+                                                                        </div>
+                                                                        <div
+                                                                            class="bg-white/5 border border-white/10 p-6 rounded-xl">
+                                                                            <label
+                                                                                class="text-xs uppercase font-bold text-gray-400 block mb-2">Upload
+                                                                                Bukti Transfer (SS)</label><input
+                                                                                type="file" id="val-ss-proof"
+                                                                                class="w-full bg-black border border-white/20 rounded-lg p-3 text-white text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:uppercase file:font-semibold file:bg-purple-600 file:text-white hover:file:bg-purple-700">
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                                <div
+                                                                    class="mt-12 flex justify-between border-t border-white/10 pt-8">
+                                                                    <button onclick="goToStep(3)"
+                                                                        class="px-8 py-3 border border-white/20 rounded-xl font-bold uppercase hover:bg-white/5 transition-colors text-sm">Back</button>
+                                                                    <button onclick="saveOrderDraft()"
+                                                                        class="px-8 py-3 bg-white/10 border border-white/20 text-white rounded-xl font-bold uppercase hover:bg-white/20 transition-colors text-sm">Save Draft</button><button
+                                                                        onclick="submitFinalOrder()"
+                                                                        class="px-10 py-4 bg-purple-600 text-white rounded-xl font-bold uppercase hover:bg-purple-500 transition-colors shadow-xl shadow-purple-600/30 text-lg">Confirm
+                                                                        Payment & Complete <i
+                                                                            class="ph-bold ph-check-circle ml-2"></i></button>
+                                                                </div>
+                                                            </div>
+                                    </section>
+                                    <!-- ============================================== -->
+                                        <!-- 3. MONITORING TAB SECTION -->
+                                            <!-- ============================================== -->
+                                                <section id="monitoring-section"
+                                                    class="hidden animate-fade-in fade-in-up">
+                                                    <h2 class="text-3xl font-bold mb-2 uppercase">Order Monitoring</h2>
+                                                    <p class="text-gray-400 mb-6">Pantau status produksi,
+                                                        review link,
+                                                        dan berikan feedback.</p>
+                                                    <!-- Classification Filters -->
+                                                        <div
+                                                            class="flex gap-3 mb-8 border-b border-white/10 pb-4 overflow-x-auto no-scrollbar">
+                                                            <button onclick="renderMonitoring('all')"
+                                                                id="mon-filter-all"
+                                                                class="mon-filter-btn px-4 py-2 rounded-lg bg-white/10 text-xs font-bold uppercase border border-white/10 hover:bg-white/20 transition-all active-mon">All
+                                                                Orders</button><button
+                                                                onclick="renderMonitoring('processing')"
+                                                                id="mon-filter-processing"
+                                                                class="mon-filter-btn px-4 py-2 rounded-lg bg-black text-gray-500 text-xs font-bold uppercase border border-white/10 hover:border-purple-500/50 transition-all">Processing</button><button
+                                                                onclick="renderMonitoring('complete')"
+                                                                id="mon-filter-complete"
+                                                                class="mon-filter-btn px-4 py-2 rounded-lg bg-black text-gray-500 text-xs font-bold uppercase border border-white/10 hover:border-green-500/50 transition-all">Completed</button><button
+                                                                onclick="renderMonitoring('rejected')"
+                                                                id="mon-filter-rejected"
+                                                                class="mon-filter-btn px-4 py-2 rounded-lg bg-black text-gray-500 text-xs font-bold uppercase border border-white/10 hover:border-red-500/50 transition-all">Rejected</button>
+                                                        </div>
+                                                        <div class="space-y-6" id="monitoring-container">
+                                                            <!-- Data will be populated via logic -->
+                                                        </div>
+                                                </section>
+        </main>
+        <!-- Modals -->
+            <!-- PREVIEW MODAL -->
+                <div id="preview-modal"
+                    class="fixed inset-0 z-[100] bg-black/90 backdrop-blur-md hidden items-center justify-center p-4">
+                    <div
+                        class="bg-[#0f0f0f] border border-white/10 rounded-3xl max-w-lg w-full p-8 relative shadow-2xl">
+                        <button onclick="closePreviewModal()"
+                            class="absolute top-4 right-4 text-gray-400 hover:text-white"><i
+                                class="ph-bold ph-x text-xl"></i></button>
+                        <h2 class="text-2xl font-bold uppercase text-white mb-2" id="preview-title">Product</h2>
+                        <p class="text-sm text-gray-400 mb-6" id="preview-desc">Desc</p>
+                        <div id="preview-video-wrap" class="hidden mb-6">
+                            <video id="preview-video" class="w-full rounded-xl border border-white/10 bg-black/60" controls preload="metadata"></video>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3 mb-6">
+                            <div class="bg-white/5 p-3 rounded-xl border border-white/10">
+                                <p class="text-[10px] text-gray-500 uppercase tracking-widest">Duration</p>
+                                <p class="text-sm font-bold text-white" id="preview-duration">-</p>
+                            </div>
+                            <div class="bg-white/5 p-3 rounded-xl border border-white/10">
+                                <p class="text-[10px] text-gray-500 uppercase tracking-widest">Delivery</p>
+                                <p class="text-sm font-bold text-white" id="preview-delivery">-</p>
+                            </div>
+                        </div>
+                        <div
+                            class="flex justify-between items-center bg-white/5 p-4 rounded-xl border border-white/10 mb-6">
+                            <span class="text-sm text-gray-400 uppercase tracking-widest font-bold">Base
+                                Price</span><span class="text-xl font-bold text-purple-400 font-mono"
+                                id="preview-price">IDR 0</span>
+                        </div><button onclick="initiateOrderFlow()"
+                            class="w-full py-4 bg-purple-600 text-white rounded-xl uppercase font-bold text-sm tracking-widest hover:bg-purple-500 transition-colors">Start
+                            Order Configuration</button>
+                    </div>
+                </div>
+                <!-- ALERT MODAL -->
+                    <div id="alert-modal"
+                        class="fixed inset-0 z-[200] bg-black/80 backdrop-blur-sm hidden items-center justify-center p-4">
+                        <div
+                            class="bg-[#0f0f0f] border border-white/10 rounded-2xl max-w-sm w-full p-8 relative shadow-2xl text-center">
+                            <div id="alert-icon"
+                                class="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4"><i
+                                    class="ph-bold text-3xl"></i></div>
+                            <h3 id="alert-title" class="text-xl font-bold uppercase text-white mb-2">Success</h3>
+                            <p id="alert-message"
+                                class="text-xs text-gray-400 uppercase tracking-widest leading-relaxed mb-6">Action
+                                completed successfully !</p><button onclick="closeAlert()"
+                                class="w-full py-3 bg-white text-black rounded-xl font-bold uppercase text-sm tracking-widest hover:bg-gray-200 transition-colors">Okay</button>
+                        </div>
+                    </div>
+                    <!-- FEEDBACK MODAL -->
+                    <div id="feedback-modal"
+                        class="fixed inset-0 z-[210] bg-black/80 backdrop-blur-sm hidden items-center justify-center p-4">
+                    </div>
+                    <script> // --- DATA LAYER (LocalStorage Simulation) ---
+                        let FALLBACK_PRODUCTS = JSON.parse(localStorage.getItem('y_products'));
+
+                        if (!FALLBACK_PRODUCTS || FALLBACK_PRODUCTS.length === 0) {
+                            FALLBACK_PRODUCTS = [{
+                                id: 'p1', cat: 'Cinematic', name: 'Cinematic Brand Story', desc: 'Sangat cocok untuk campaign besar.', price: 550000, img: 'https://images.unsplash.com/photo-1621619856624-42fd193a0661?w=500&q=80', tag: 'Top Recommended', video: '', durasi: '30 Detik, 60 Detik', delivery: '12 Jam, 1 Day'
+                            }
+
+                                ,
+                            {
+                                id: 'p2', cat: 'UGC', name: 'UGC Review Product', desc: 'Konten organik untuk trust building.', price: 150000, img: 'https://images.unsplash.com/photo-1516245834210-c4c142787335?w=500&q=80', tag: '', video: '', durasi: '30 Detik', delivery: '1 Day'
+                            }
+
+                                ,
+                            {
+                                id: 'p3', cat: 'Edukasi', name: 'Storytelling Edukasi', desc: 'Materi edukatif yang menggugah.', price: 300000, img: 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?w=500&q=80', tag: '', video: '', durasi: '60 Detik', delivery: '2 Days'
+                            }
+
+                            ];
+                            // Initial seed
+                            localStorage.setItem('y_products', JSON.stringify(FALLBACK_PRODUCTS));
+                        }
+
+                        let state = {
+                            currentOrderProduct: null,
+                            basePrice: 0,
+                            deliveryCost: 0,
+                            finalPrice: 0,
+                            compressedSampleProof: null, // For Step 2 Sample Shipping
+                            tempResiProof: null, // For Customer Monitoring Update
+                            currentDraftOrderId: null
+                        };
+
+                        let buyerGuidanceConfig = [];
+                        let paymentConfig = {
+                            account_name: 'PT Yougency Creative Studio',
+                            bank_name: 'BCA',
+                            account_number: '8812929912',
+                            qris_image_url: '',
+                            notes: ''
+                        };
+
+                        function isUuid(v) {
+                            return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(v || ''));
+                        }
+
+                        // Service pricing config (loaded from Supabase landing_page_config when available)
+                        let sysConf = {
+                            '3d': 0,
+                            '2d': 100000,
+                            '1d': 200000,
+                            '12h': 500000
+                        };
+
+                        async function loadServicePriceConfig() {
+                            try {
+                                const { data, error } = await window.supabaseClient
+                                    .from('landing_page_config')
+                                    .select('value_text')
+                                    .eq('section', 'service_prices')
+                                    .eq('key_name', 'default')
+                                    .maybeSingle();
+                                if (error) throw error;
+                                if (!data || !data.value_text) return;
+                                const parsed = JSON.parse(data.value_text);
+                                if (parsed && typeof parsed === 'object') {
+                                    sysConf = { ...sysConf, ...parsed };
+                                }
+                            } catch (e) {
+                                console.warn('Failed to load service price config, using defaults.', e);
+                            }
+                        }
+
+                        async function loadBuyerGuidanceConfig() {
+                            try {
+                                const { data, error } = await window.supabaseClient
+                                    .from('landing_page_config')
+                                    .select('value_text')
+                                    .eq('section', 'buyer_guidance')
+                                    .eq('key_name', 'default')
+                                    .maybeSingle();
+                                if (error) throw error;
+                                if (data && data.value_text) {
+                                    buyerGuidanceConfig = JSON.parse(data.value_text) || [];
+                                }
+                            } catch (e) {
+                                console.warn('Failed to load buyer guidance config, using defaults.', e);
+                            }
+                            if (!Array.isArray(buyerGuidanceConfig) || buyerGuidanceConfig.length === 0) {
+                                buyerGuidanceConfig = [
+                                    { id: 'g1', text: 'Saya bersedia mengirimkan sample produk lebih dari 1 masing-masing produk sebagai spare stocks. (Khusus produk fisik/makanan)', required: true },
+                                    { id: 'g2', text: 'Saya tidak mengirimkan barang-barang terlarang atau berbahaya. Agency berhak menolak barang tanpa refund jika melanggar hukum.', required: true },
+                                    { id: 'g3', text: 'Saya telah memahami seluruh ketentuan agency yang mengatur ketentuan waktu dalam penerimaan hasil konten. Mematuhi SLA dan batas revisi sistematis.', required: true }
+                                ];
+                            }
+                            renderBuyerGuidance();
+                        }
+
+                        function renderBuyerGuidance() {
+                            const container = document.getElementById('buyer-guidance-list');
+                            if (!container) return;
+                            container.innerHTML = buyerGuidanceConfig.map((c, idx) => `
+                                <div class="bg-black/50 border border-white/10 p-5 rounded-xl flex items-start gap-4 cursor-pointer hover:border-purple-500 transition-colors" onclick="toggleCheck('chk-guidance-${idx}')">
+                                    <div class="pt-1"><input type="checkbox" id="chk-guidance-${idx}" data-guidance-clause="1" data-required="${c.required ? '1' : '0'}" class="w-5 h-5 accent-purple-600 rounded"></div>
+                                    <div>
+                                        <p class="text-sm font-bold text-white mb-1">${c.text}</p>
+                                        <p class="text-xs text-gray-500 uppercase tracking-widest">${c.required ? 'Required' : 'Optional'}</p>
+                                    </div>
+                                </div>
+                            `).join('');
+                        }
+
+                        async function loadPaymentConfig() {
+                            try {
+                                const { data, error } = await window.supabaseClient
+                                    .from('landing_page_config')
+                                    .select('value_text')
+                                    .eq('section', 'payment_config')
+                                    .eq('key_name', 'default')
+                                    .maybeSingle();
+                                if (error) throw error;
+                                if (data && data.value_text) {
+                                    const parsed = JSON.parse(data.value_text);
+                                    if (parsed && typeof parsed === 'object') paymentConfig = { ...paymentConfig, ...parsed };
+                                }
+                            } catch (e) {
+                                console.warn('Failed to load payment config, using defaults.', e);
+                            }
+                            renderPaymentConfigUI();
+                        }
+
+                        function renderPaymentConfigUI() {
+                            const accountName = document.getElementById('payment-account-name');
+                            const bankName = document.getElementById('payment-bank-name');
+                            const accountNumber = document.getElementById('payment-account-number');
+                            const notes = document.getElementById('payment-notes');
+                            const qrisImg = document.getElementById('payment-qris-img');
+                            const qrisIcon = document.getElementById('payment-qris-icon');
+                            if (accountName) accountName.innerText = paymentConfig.account_name || '-';
+                            if (bankName) bankName.innerText = paymentConfig.bank_name || 'Bank';
+                            if (accountNumber) accountNumber.innerText = paymentConfig.account_number || '-';
+                            if (notes) notes.innerText = paymentConfig.notes || '';
+                            if (qrisImg && qrisIcon) {
+                                if (paymentConfig.qris_image_url) {
+                                    qrisImg.src = paymentConfig.qris_image_url;
+                                    qrisImg.classList.remove('hidden');
+                                    qrisIcon.classList.add('hidden');
+                                } else {
+                                    qrisImg.classList.add('hidden');
+                                    qrisIcon.classList.remove('hidden');
+                                }
+                            }
+                        }
+
+                        // UI Routing
+                        async function switchMainTab(tab) {
+                            document.getElementById('catalog-section').classList.toggle('hidden', tab !== 'catalog');
+                            document.getElementById('monitoring-section').classList.toggle('hidden', tab !== 'monitoring');
+                            document.getElementById('order-section').classList.add('hidden');
+                            document.getElementById('wizard-step-1').classList.add('hidden');
+                            document.getElementById('wizard-step-2').classList.add('hidden');
+                            document.getElementById('wizard-step-3').classList.add('hidden');
+                            document.getElementById('wizard-step-4').classList.add('hidden');
+                            window.scrollTo(0, 0);
+
+                            if (tab === 'catalog' || tab === 'monitoring') {
+                                document.getElementById('tab-catalog').className = tab === 'catalog' ? 'tab-active hover:text-purple-400 pb-1 cursor-pointer transition-colors' : 'tab-inactive hover:text-purple-400 pb-1 cursor-pointer transition-colors';
+                                document.getElementById('tab-monitoring').className = tab === 'monitoring' ? 'tab-active hover:text-purple-400 pb-1 cursor-pointer transition-colors' : 'tab-inactive hover:text-purple-400 pb-1 cursor-pointer transition-colors';
+                            }
+
+                            if (tab === 'catalog') {
+                                await loadCatalog();
+                            }
+
+                            if (tab === 'monitoring') {
+                                await loadOrders();
+                                renderMonitoring();
+                            }
+                        }
+
+                        async function renderCatalog(filteredProducts = null) {
+                            const container = document.getElementById('catalog-container');
+                            const products = filteredProducts || PRODUCTS;
+
+                            if (!products || products.length === 0) {
+                                container.innerHTML = `<div class="col-span-full p-12 text-center text-gray-500 border border-white/10 border-dashed rounded-2xl uppercase tracking-widest text-sm">No items found.</div>`;
+                                return;
+                            }
+
+                            container.innerHTML = products.map(p => `
+                                <div class="glass-panel rounded-2xl overflow-hidden group cursor-pointer relative" onclick="openPreview('${p.id}')">
+                                    ${p.tag ? `<div class="absolute top-4 left-4 z-10 bg-purple-600 text-white text-xs font-bold px-3 py-1 rounded-full uppercase tracking-widest shadow-lg">${p.tag}</div>` : ''}
+                                    <div class="aspect-[4/5] overflow-hidden relative">
+                                        <img src="${p.img}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 blur-[2px] group-hover:blur-none grayscale group-hover:grayscale-0">
+                                        <div class="absolute inset-0 bg-black/40 group-hover:bg-transparent transition-colors"></div>
+                                    </div>
+                                    <div class="p-6 relative z-20 bg-black/60 backdrop-blur-sm -mt-10 mx-4 mb-4 rounded-xl border border-white/10 group-hover:border-purple-500 transition-colors">
+                                        <div class="flex justify-between items-start mb-1">
+                                            <h3 class="text-lg font-bold uppercase truncate">${p.name}</h3>
+                                        </div>
+                                        <div class="flex justify-between items-center">
+                                            <p class="text-purple-400 text-xs font-bold font-mono">IDR ${p.price.toLocaleString('id-ID')}</p>
+                                            <span class="text-[10px] text-gray-500 uppercase font-bold tracking-tighter bg-white/5 px-2 py-0.5 rounded">${p.cat}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            `).join('');
+                        }
+
+                        function renderCategoryFilters() {
+                            const container = document.getElementById('category-filters');
+                            const categories = [...new Set(PRODUCTS.map(p => p.cat))];
+
+                            let html = ` <button onclick="filterCatalog('all')" id="cat-filter-all"
+            class="cat-filter-btn px-6 py-2 rounded-full border border-purple-600 bg-purple-900/20 text-purple-400 whitespace-nowrap active-cat">All Items</button>`;
+
+                            categories.forEach(cat => {
+                                html += `
+                                    <button onclick="filterCatalog('${cat}')" id="cat-filter-${cat}"
+                                        class="cat-filter-btn px-6 py-2 rounded-full border border-white/20 hover:border-purple-600 whitespace-nowrap transition-all">
+                                        ${cat}
+                                    </button>`;
+                            });
+
+                            container.innerHTML = html;
+                        }
+
+                        function filterCatalog(category) {
+
+                            // Update UI for all buttons
+                            document.querySelectorAll('.cat-filter-btn').forEach(btn => {
+                                btn.className = "cat-filter-btn px-6 py-2 rounded-full border border-white/20 hover:border-purple-600 whitespace-nowrap transition-all";
+                            });
+
+                            // Highlight selected
+                            const selectedId = category === 'all' ? 'cat-filter-all' : 'cat-filter-' + category;
+                            const selectedBtn = document.getElementById(selectedId);
+
+                            if (selectedBtn) {
+                                selectedBtn.className = "cat-filter-btn px-6 py-2 rounded-full border border-purple-600 bg-purple-900/20 text-purple-400 whitespace-nowrap active-cat transition-all";
+                            }
+
+                            if (category === 'all') {
+                                renderCatalog(PRODUCTS);
+                            }
+
+                            else {
+                                const filtered = PRODUCTS.filter(p => p.cat === category);
+                                renderCatalog(filtered);
+                            }
+                        }
+
+                        // Preview Logic
+                        function openPreview(id) {
+                            const product = PRODUCTS.find(p => p.id === id);
+                            if (!product) return;
+                            state.currentOrderProduct = product;
+                            document.getElementById('preview-title').innerText = product.name;
+                            document.getElementById('preview-desc').innerText = product.desc;
+                            document.getElementById('preview-price').innerText = `IDR ${product.price.toLocaleString('id-ID')}`;
+                            document.getElementById('preview-duration').innerText =
+                                product.durasi || (product.durasiOptions?.length ? product.durasiOptions.join(', ') : '30s, 60s');
+                            document.getElementById('preview-delivery').innerText =
+                                product.delivery || (product.deliveryOptions?.length ? product.deliveryOptions.join(', ') : '3d, 2d, 1d, 12h');
+
+                            const videoWrap = document.getElementById('preview-video-wrap');
+                            const videoEl = document.getElementById('preview-video');
+                            if (product.video) {
+                                videoEl.src = product.video;
+                                videoWrap.classList.remove('hidden');
+                            } else {
+                                videoEl.removeAttribute('src');
+                                videoEl.load();
+                                videoWrap.classList.add('hidden');
+                            }
+
+                            document.getElementById('preview-modal').classList.remove('hidden');
+                            document.getElementById('preview-modal').classList.add('flex');
+                        }
+
+                        function closePreviewModal() {
+                            document.getElementById('preview-modal').classList.add('hidden');
+                            document.getElementById('preview-modal').classList.remove('flex');
+                        }
+
+                        // --- ORDER FLOW (WIZARD) ---
+                        async function initiateOrderFlow() {
+                            closePreviewModal();
+                            document.getElementById('catalog-section').classList.add('hidden');
+                            document.getElementById('monitoring-section').classList.add('hidden');
+                            document.getElementById('order-section').classList.remove('hidden');
+                            document.getElementById('order-section').classList.add('block');
+                            document.getElementById('wizard-product-name').innerText = state.currentOrderProduct.name;
+
+                            const durationLabelMap = {
+                                '30s': '30 Detik',
+                                '45s': '45 Detik',
+                                '60s': '60 Detik',
+                                '90s': '90 Detik'
+                            };
+                            const deliveryLabelMap = {
+                                '3d': '3 Hari (Standard)',
+                                '2d': '2 Hari (Fast)',
+                                '1d': '1 Hari (Super)',
+                                '12h': '12 Jam (Instant)'
+                            };
+
+                            const durationSelect = document.getElementById('val-duration');
+                            const durationOptions = state.currentOrderProduct?.durasiOptions?.length
+                                ? state.currentOrderProduct.durasiOptions
+                                : ['30s', '60s'];
+                            durationSelect.innerHTML = durationOptions.map(opt =>
+                                `<option value="${opt}">${durationLabelMap[opt] || opt}</option>`
+                            ).join('');
+
+                            // Generate delivery options dynamically based on owner config
+                            const deliverySelect = document.getElementById('val-delivery');
+                            const allowedDeliveryOptions = state.currentOrderProduct?.deliveryOptions?.length
+                                ? state.currentOrderProduct.deliveryOptions
+                                : ['3d', '2d', '1d', '12h'];
+                            deliverySelect.innerHTML = allowedDeliveryOptions.map(opt => {
+                                const surcharge = sysConf[opt] || 0;
+                                const surchargeText = surcharge > 0
+                                    ? `+IDR ${surcharge.toLocaleString('id-ID')}`
+                                    : `IDR ${surcharge.toLocaleString('id-ID')}`;
+                                return `<option value="${opt}">${deliveryLabelMap[opt] || opt} - ${surchargeText}</option>`;
+                            }).join('');
+
+                            resetForms();
+                            await tryLoadDraftForCurrentProduct();
+                            goToStep(1);
+                        }
+
+                        async function tryLoadDraftForCurrentProduct() {
+                            try {
+                                const user = await window.Supabase.getCurrentUser();
+                                if (!user || !state.currentOrderProduct?.id || !isUuid(state.currentOrderProduct.id)) return;
+                                const { data, error } = await window.supabaseClient
+                                    .from('orders')
+                                    .select('*')
+                                    .eq('user_id', user.id)
+                                    .eq('product_id', state.currentOrderProduct.id)
+                                    .in('order_status', ['draft', 'draft_payment'])
+                                    .order('updated_at', { ascending: false })
+                                    .limit(1)
+                                    .maybeSingle();
+                                if (error) throw error;
+                                if (!data) return;
+                                state.currentDraftOrderId = data.id;
+
+                                const s1 = data.form_step_1_data || {};
+                                const s2 = data.form_step_2_data || {};
+                                const s3 = data.form_step_3_data || {};
+                                document.getElementById('val-brief').value = s1.brand_brief || '';
+                                document.getElementById('val-media-url').value = s1.media_url || '';
+                                document.getElementById('brief-counter').innerText = `${(s1.brand_brief || '').length} / 5000`;
+                                if (s2.selected_duration) document.getElementById('val-duration').value = s2.selected_duration;
+                                if (s2.selected_delivery) document.getElementById('val-delivery').value = s2.selected_delivery;
+                                if (s2.talent_gender) document.getElementById('val-talent-gender').value = s2.talent_gender;
+
+                                const shippingEnabled = !!s2.sample_shipping_enabled;
+                                const returnEnabled = !!s2.sample_return_enabled;
+                                document.getElementById('chk-sample-shipping').checked = shippingEnabled;
+                                document.getElementById('sample-shipping-fields').classList.toggle('hidden', !shippingEnabled);
+                                document.getElementById('item-warning-yes').style.display = shippingEnabled ? 'block' : 'none';
+                                document.getElementById('item-warning-no').style.display = shippingEnabled ? 'none' : 'block';
+                                document.getElementById('sample-return-section').classList.toggle('hidden', !shippingEnabled);
+                                if (document.getElementById('val-sample-resi')) document.getElementById('val-sample-resi').value = s2.sample_shipping_resi || '';
+
+                                document.getElementById('chk-sample-return').checked = returnEnabled;
+                                document.getElementById('sample-return-fields').classList.toggle('hidden', !returnEnabled);
+                                if (document.getElementById('val-return-address')) document.getElementById('val-return-address').value = s2.return_address || '';
+
+                                const clauses = s3.buyer_guidance_clauses || [];
+                                clauses.forEach((c, idx) => {
+                                    const cb = document.getElementById(`chk-guidance-${idx}`);
+                                    if (cb) cb.checked = !!c.checked;
+                                });
+
+                                calculatePrice();
+                                showAlert('Draft Loaded', 'Draft order sebelumnya berhasil dipulihkan.', 'success');
+                            } catch (e) {
+                                console.warn('Failed to load draft order', e);
+                            }
+                        }
+
+                        function resetForms() {
+                            document.getElementById('val-brief').value = '';
+                            document.getElementById('val-media-url').value = '';
+                            document.getElementById('brief-counter').innerText = '0 / 5000';
+                            document.querySelectorAll('input[data-guidance-clause]').forEach(el => { el.checked = false; });
+                            document.getElementById('val-talent-gender').value = '';
+                            // Reset new checkboxes
+                            document.getElementById('chk-sample-shipping').checked = false;
+                            document.getElementById('chk-sample-return').checked = false;
+                            document.getElementById('sample-shipping-fields').classList.add('hidden');
+                            document.getElementById('sample-return-section').classList.add('hidden');
+                            document.getElementById('sample-return-fields').classList.add('hidden');
+                            document.getElementById('item-warning-yes').style.display = 'none';
+                            document.getElementById('item-warning-no').style.display = 'block';
+                            if (document.getElementById('val-sample-resi')) document.getElementById('val-sample-resi').value = '';
+                            if (document.getElementById('val-return-address')) document.getElementById('val-return-address').value = '';
+                            if (document.getElementById('sample-proof-preview')) document.getElementById('sample-proof-preview').classList.add('hidden');
+                            state.compressedSampleProof = null;
+                            state.currentDraftOrderId = null;
+                            calculatePrice();
+                        }
+
+                        function goToStep(step) {
+                            window.scrollTo(0, 0);
+
+                            [1, 2, 3, 4].forEach(s => {
+                                const stepEl = document.getElementById(`wizard-step-${s}`);
+                                const nav = document.getElementById(`step-nav-${s}`);
+                                if (!stepEl || !nav) return;
+
+                                stepEl.classList.add('hidden');
+                                stepEl.classList.remove('block');
+                                nav.className = `flex-1 flex flex-col pt-2 min-w-[120px] ${s === step
+                                    ? 'border-t-4 border-purple-600 text-purple-400'
+                                    : (s < step
+                                        ? 'border-t-4 border-white border-opacity-50 text-white'
+                                        : 'border-t-4 border-gray-700 text-gray-500')
+                                    }`;
+                            });
+
+                            const currentStep = document.getElementById(`wizard-step-${step}`);
+                            if (currentStep) {
+                                currentStep.classList.remove('hidden');
+                                currentStep.classList.add('block');
+                            }
+
+                            if (step === 2) calculatePrice();
+                        }
+
+                        function toggleCheck(id) {
+                            const el = document.getElementById(id);
+                            el.checked = !el.checked;
+                        }
+
+                        function goToStepAndValidate3() {
+                            const requiredClauses = Array.from(document.querySelectorAll('input[data-guidance-clause][data-required="1"]'));
+                            const uncheckedRequired = requiredClauses.some(cb => !cb.checked);
+                            if (uncheckedRequired) {
+                                showAlert("Guidance Required", "Anda harus menyetujui seluruh Buyer Guidance sebelum melanjutkan ke pembayaran.", "warning");
+                                return;
+                            }
+
+                            goToStep(4);
+                        }
+
+                        // Logic Step 1
+                        document.getElementById('val-brief').addEventListener('input', function () {
+                            document.getElementById('brief-counter').innerText = `${this.value.length} / 5000`;
+                        });
+
+                        // Logic Step 2 — Sample Shipping & Return Toggles
+                        function toggleSampleShipping() {
+                            const cb = document.getElementById('chk-sample-shipping');
+                            cb.checked = !cb.checked;
+                            const checked = cb.checked;
+                            document.getElementById('sample-shipping-fields').classList.toggle('hidden', !checked);
+                            document.getElementById('item-warning-yes').style.display = checked ? 'block' : 'none';
+                            document.getElementById('item-warning-no').style.display = checked ? 'none' : 'block';
+                            // Show/hide Checkbox 2 section
+                            document.getElementById('sample-return-section').classList.toggle('hidden', !checked);
+
+                            if (!checked) {
+                                // Reset Checkbox 2 if Checkbox 1 unchecked
+                                document.getElementById('chk-sample-return').checked = false;
+                                document.getElementById('sample-return-fields').classList.add('hidden');
+                                document.getElementById('val-return-address').value = '';
+                            }
+                        }
+
+                        function toggleSampleReturn() {
+                            const cb = document.getElementById('chk-sample-return');
+                            cb.checked = !cb.checked;
+                            document.getElementById('sample-return-fields').classList.toggle('hidden', !cb.checked);
+                        }
+
+                        // --- IMAGE COMPRESSION UTILITY ---
+                        function compressImageToWebP(file, maxSizeKB) {
+                            return new Promise((resolve) => {
+                                const reader = new FileReader();
+
+                                reader.onload = function (e) {
+                                    const img = new Image();
+
+                                    img.onload = function () {
+                                        const canvas = document.createElement('canvas');
+                                        let width = img.width;
+                                        let height = img.height;
+                                        // Scale down if very large
+                                        const maxDim = 1200;
+
+                                        if (width > maxDim || height > maxDim) {
+                                            const ratio = Math.min(maxDim / width, maxDim / height);
+                                            width *= ratio;
+                                            height *= ratio;
+                                        }
+
+                                        canvas.width = width;
+                                        canvas.height = height;
+                                        const ctx = canvas.getContext('2d');
+                                        ctx.drawImage(img, 0, 0, width, height);
+
+                                        // Try quality levels
+                                        let quality = 0.8;
+                                        let result = canvas.toDataURL('image/webp', quality);
+
+                                        while (result.length * 0.75 > maxSizeKB * 1024 && quality > 0.1) {
+                                            quality -= 0.1;
+                                            result = canvas.toDataURL('image/webp', quality);
+                                        }
+
+                                        resolve(result);
+                                    }
+
+                                        ;
+                                    img.src = e.target.result;
+                                }
+
+                                    ;
+                                reader.readAsDataURL(file);
+                            });
+                        }
+
+                        async function previewSampleProof(input) {
+                            if (input.files && input.files[0]) {
+                                const file = input.files[0];
+
+                                if (!file.type.startsWith('image/')) {
+                                    showAlert("Format Salah", "Harap upload file gambar (JPG/PNG).", "error");
+                                    input.value = '';
+                                    return;
+                                }
+
+                                const compressed = await compressImageToWebP(file, 200);
+                                state.compressedSampleProof = compressed;
+                                const sizeKB = Math.round((compressed.length * 0.75) / 1024);
+                                document.getElementById('sample-proof-img').src = compressed;
+                                document.getElementById('sample-proof-size').innerText = `Compressed: ${sizeKB} KB (WebP)`;
+                                document.getElementById('sample-proof-preview').classList.remove('hidden');
+                            }
+                        }
+
+                        function calculatePrice() {
+                            if (!state.currentOrderProduct) return;
+                            const bP = state.currentOrderProduct.price;
+                            const delVal = document.getElementById('val-delivery').value;
+                            const dP = sysConf[delVal] || 0;
+                            const fP = bP + dP;
+
+                            document.getElementById('calc-base').innerText = `IDR ${bP.toLocaleString('id-ID')}`;
+                            document.getElementById('calc-delivery').innerText = `+IDR ${dP.toLocaleString('id-ID')}`;
+                            document.getElementById('calc-final').innerText = `IDR ${fP.toLocaleString('id-ID')}`;
+                            document.getElementById('payment-final-amount').innerText = `IDR ${fP.toLocaleString('id-ID')}`;
+
+                            state.basePrice = bP;
+                            state.deliveryCost = dP;
+                            state.finalPrice = fP;
+                        }
+
+                        // --- CUSTOM ALERT MODAL ---
+                        function showAlert(title, message, type = 'success') {
+                            const modal = document.getElementById('alert-modal');
+                            const iconWrap = document.getElementById('alert-icon');
+                            const icon = iconWrap.querySelector('i');
+                            const titleEl = document.getElementById('alert-title');
+                            const msgEl = document.getElementById('alert-message');
+
+                            titleEl.innerText = title;
+                            msgEl.innerText = message;
+
+                            if (type === 'success') {
+                                iconWrap.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 bg-green-500/20";
+                                icon.className = "ph-bold ph-check text-green-500 text-3xl";
+                            }
+
+                            else if (type === 'warning') {
+                                iconWrap.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 bg-yellow-500/20";
+                                icon.className = "ph-bold ph-warning text-yellow-500 text-3xl";
+                            }
+
+                            else if (type === 'error') {
+                                iconWrap.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 bg-red-500/20";
+                                icon.className = "ph-bold ph-x text-red-500 text-3xl";
+                            }
+
+                            modal.classList.remove('hidden');
+                            modal.classList.add('flex');
+                        }
+
+                        function closeAlert() {
+                            document.getElementById('alert-modal').classList.add('hidden');
+                            document.getElementById('alert-modal').classList.remove('flex');
+                        }
+
+                        async function buildOrderPayload(authUser, status = 'pending_payment', transactionId = null, paymentProofUrl = null) {
+                            const sampleShippingEnabled = document.getElementById('chk-sample-shipping').checked;
+                            const sampleReturnEnabled = document.getElementById('chk-sample-return').checked;
+                            const now = new Date().toISOString();
+                            const selectedDuration = document.getElementById('val-duration').value;
+                            const selectedDelivery = document.getElementById('val-delivery').value;
+                            const talentGender = document.getElementById('val-talent-gender')?.value || null;
+                            const basePrice = state.currentOrderProduct.base_price || state.currentOrderProduct.price || 200000;
+                            const deliverySurcharge = Number(sysConf[selectedDelivery] || 0);
+                            const totalPrice = basePrice + deliverySurcharge;
+
+                            const buyerGuidanceClauses = Array.from(document.querySelectorAll('input[data-guidance-clause]')).map((el, idx) => ({
+                                id: `g${idx + 1}`,
+                                text: buyerGuidanceConfig[idx]?.text || `Clause ${idx + 1}`,
+                                checked: !!el.checked,
+                                confirmedAt: el.checked ? now : null,
+                                required: el.getAttribute('data-required') === '1'
+                            }));
+
+                            const productId = isUuid(state.currentOrderProduct?.id) ? state.currentOrderProduct.id : null;
+                            return {
+                                user_id: authUser.id,
+                                product_id: productId,
+                                transaction_id: transactionId,
+                                form_step_1_data: {
+                                    brand_brief: document.getElementById('val-brief').value,
+                                    media_url: document.getElementById('val-media-url').value || null,
+                                    uploaded_at: now,
+                                    product_snapshot: {
+                                        id: state.currentOrderProduct?.id,
+                                        name: state.currentOrderProduct?.name,
+                                        price: state.currentOrderProduct?.price
+                                    }
+                                },
+                                form_step_2_data: {
+                                    selected_duration: selectedDuration,
+                                    selected_delivery: selectedDelivery,
+                                    sample_shipping_enabled: sampleShippingEnabled,
+                                    sample_shipping_resi: sampleShippingEnabled ? (document.getElementById('val-sample-resi').value || null) : null,
+                                    sample_shipping_proof: state.compressedSampleProof || null,
+                                    sample_return_enabled: sampleReturnEnabled,
+                                    return_address: sampleReturnEnabled ? (document.getElementById('val-return-address').value || null) : null,
+                                    talent_gender: talentGender,
+                                    talent_creator: document.getElementById('val-talent-creator')?.value || null
+                                },
+                                form_step_3_data: {
+                                    buyer_guidance_clauses: buyerGuidanceClauses,
+                                    agreed_at: now
+                                },
+                                selected_duration: selectedDuration,
+                                selected_delivery: selectedDelivery,
+                                base_price: basePrice,
+                                duration_surcharge: 0,
+                                delivery_surcharge: deliverySurcharge,
+                                total_price: totalPrice,
+                                order_status: status,
+                                pre_url_link: null,
+                                pre_revisi_link: null,
+                                final_url_link: null,
+                                final_revisi_url_link: null,
+                                revision_brief: null,
+                                revision_count: 0,
+                                max_revision_count: 1,
+                                auto_accept_deadline: null,
+                                updated_at: now
+                            };
+                        }
+
+                        async function saveOrderDraft() {
+                            try {
+                                const authUser = await window.Supabase.getCurrentUser();
+                                if (!authUser) {
+                                    showAlert('Error', 'User not authenticated. Please login again.', 'error');
+                                    return;
+                                }
+                                if (!state.currentOrderProduct) {
+                                    showAlert('Draft Failed', 'Produk belum dipilih.', 'error');
+                                    return;
+                                }
+                                const payload = await buildOrderPayload(authUser, 'draft', null, null);
+                                if (state.currentDraftOrderId) {
+                                    const { error } = await window.supabaseClient.from('orders').update(payload).eq('id', state.currentDraftOrderId);
+                                    if (error) throw error;
+                                } else {
+                                    const { data, error } = await window.supabaseClient.from('orders').insert([payload]).select('id').single();
+                                    if (error) throw error;
+                                    state.currentDraftOrderId = data.id;
+                                }
+                                showAlert('Draft Saved', 'Draft berhasil disimpan. Kamu bisa lanjut kapan saja.', 'success');
+                            } catch (e) {
+                                console.error('saveOrderDraft error', e);
+                                showAlert('Draft Failed', 'Gagal menyimpan draft order.', 'error');
+                            }
+                        }
+
+                        async function submitFinalOrder() {
+                            let createdTransactionId = null;
+                            try {
+                                const authUser = await window.Supabase.getCurrentUser();
+                                if (!authUser) {
+                                    showAlert('Error', 'User not authenticated. Please login again.', 'error');
+                                    return;
+                                }
+                                if (!state.currentOrderProduct) {
+                                    showAlert('Order Failed', 'Produk belum dipilih.', 'error');
+                                    return;
+                                }
+
+                                let paymentProofUrl = null;
+                                const fileInput = document.getElementById('val-ss-proof');
+                                if (fileInput && fileInput.files && fileInput.files[0]) {
+                                    if (fileInput.files[0].type.startsWith('image/')) {
+                                        paymentProofUrl = await compressImageToWebP(fileInput.files[0], 300);
+                                    }
+                                }
+
+                                // Resolve active payment method if available
+                                const { data: method } = await window.supabaseClient
+                                    .from('payment_methods')
+                                    .select('id')
+                                    .eq('is_active', true)
+                                    .order('created_at', { ascending: true })
+                                    .limit(1)
+                                    .maybeSingle();
+
+                                // Create transaction first (if fails, stop before order submit)
+                                const txPayload = {
+                                    user_id: authUser.id,
+                                    amount: state.finalPrice || 0,
+                                    payment_method_id: method?.id || null,
+                                    payment_proof_url: paymentProofUrl,
+                                    status: 'pending',
+                                    notes: 'Submitted from customer dashboard payment step'
+                                };
+                                const { data: txData, error: txError } = await window.supabaseClient
+                                    .from('transactions')
+                                    .insert([txPayload])
+                                    .select('id')
+                                    .single();
+                                if (txError) throw txError;
+                                createdTransactionId = txData?.id || null;
+
+                                const payload = await buildOrderPayload(authUser, 'pending_payment', txData?.id || null, paymentProofUrl);
+                                if (state.currentDraftOrderId) {
+                                    const { error } = await window.supabaseClient
+                                        .from('orders')
+                                        .update(payload)
+                                        .eq('id', state.currentDraftOrderId);
+                                    if (error) throw error;
+                                } else {
+                                    const { data: insertedOrder, error } = await window.supabaseClient
+                                        .from('orders')
+                                        .insert([payload])
+                                        .select('id')
+                                        .single();
+                                    if (error) throw error;
+                                    state.currentDraftOrderId = insertedOrder?.id || null;
+                                }
+
+                                state.tempResiProof = null;
+                                await loadOrders();
+                                renderMonitoring();
+                                showAlert('Order Submitted', 'Pesanan Anda berhasil dikirim! Silakan pantau statusnya di tab Monitoring.', 'success');
+                                await switchMainTab('monitoring');
+                            } catch (e) {
+                                console.error('Failed to submit order', e);
+                                if (createdTransactionId) {
+                                    try {
+                                        await window.supabaseClient.from('transactions').delete().eq('id', createdTransactionId);
+                                    } catch (cleanupErr) {
+                                        console.warn('Failed cleanup transaction', cleanupErr);
+                                    }
+                                }
+                                const msg = e?.message || 'Gagal mengirim pesanan. Silakan coba lagi.';
+                                showAlert('Order Failed', msg, 'error');
+                            }
+                        }
+
+                        // --- MONITORING ---
+                        function renderMonitoring(filter = 'all') {
+
+                            // Update Tab UI
+                            document.querySelectorAll('.mon-filter-btn').forEach(btn => {
+                                btn.className = "mon-filter-btn px-4 py-2 rounded-lg bg-black text-gray-500 text-xs font-bold uppercase border border-white/10 hover:border-purple-500/50 transition-all";
+                            });
+                            const activeBtn = document.getElementById('mon-filter-' + filter);
+
+                            if (activeBtn) {
+                                activeBtn.className = "mon-filter-btn px-4 py-2 rounded-lg bg-white/10 text-white text-xs font-bold uppercase border border-white/10 transition-all shadow-lg shadow-white/5";
+                            }
+
+                            const container = document.getElementById('monitoring-container');
+                            let orders = ORDERS.slice();
+
+                            // Apply filtering logic (use order_status field)
+                            if (filter === 'processing') {
+                                orders = orders.filter(o => ['pending_payment', 'waiting_confirmation', 'process', 'request_revision', 'need_action', 'need_action_revisi', 'accepted'].includes(o.order_status));
+                            }
+
+                            else if (filter === 'complete') {
+                                orders = orders.filter(o => ['completed'].includes(o.order_status));
+                            }
+
+                            else if (filter === 'rejected') {
+                                orders = orders.filter(o => o.order_status === 'rejected');
+                            }
+
+                            if (orders.length === 0) {
+                                container.innerHTML = `<div class="p-12 text-center text-gray-500 border border-white/10 rounded-2xl border-dashed uppercase tracking-widest text-xs">No orders found matching this category.</div>`;
+                                return;
+                            }
+
+                            container.innerHTML = orders.reverse().map(o => {
+                                let actionBtnHTML = '';
+
+                                // Map order_status to action buttons
+                                if (o.order_status === 'pending_payment') {
+                                    actionBtnHTML = `
+                                        <button class="px-4 py-2 border border-yellow-500 text-yellow-500 rounded-lg text-xs font-bold uppercase">Waiting Payment</button>
+                                    `;
+                                } else if (o.order_status === 'waiting_confirmation') {
+                                    actionBtnHTML = `
+                                        <button class="px-4 py-2 border border-blue-500 text-blue-500 rounded-lg text-xs font-bold uppercase">Waiting Confirmation</button>
+                                    `;
+                                } else if (o.order_status === 'process') {
+                                    actionBtnHTML = `
+                                        <button class="px-4 py-2 border border-purple-500 text-purple-500 rounded-lg text-xs font-bold uppercase">Processing</button>
+                                    `;
+                                } else if (o.order_status === 'need_action') {
+                                    // Owner has pushed pre_url_link and waiting customer review
+                                    const lockAccept = !!(o.sampleShipping && o.sampleShipping.enabled && !o.sampleShipping.resiNumber);
+                                    actionBtnHTML = `
+                                        <button onclick="${lockAccept ? '' : `openFeedback('${o.id}')`}" ${lockAccept ? 'disabled' : ''} class="px-4 py-2 ${lockAccept ? 'bg-gray-700 text-gray-400 cursor-not-allowed' : 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'} rounded-lg text-xs font-bold uppercase">Action (Accept/Revisi)</button>
+                                    `;
+                                } else if (o.order_status === 'need_action_revisi') {
+                                    // Owner has pushed pre_revisi_link and waiting customer review
+                                    const lockAccept = !!(o.sampleShipping && o.sampleShipping.enabled && !o.sampleShipping.resiNumber);
+                                    actionBtnHTML = `
+                                        <button onclick="${lockAccept ? '' : `openFeedback('${o.id}')`}" ${lockAccept ? 'disabled' : ''} class="px-4 py-2 ${lockAccept ? 'bg-gray-700 text-gray-400 cursor-not-allowed' : 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'} rounded-lg text-xs font-bold uppercase">Action (Accept/Revisi)</button>
+                                    `;
+                                } else if (o.order_status === 'accepted') {
+                                    actionBtnHTML = `
+                                        <button disabled class="px-4 py-2 border border-blue-500/40 text-blue-400/70 rounded-lg text-xs font-bold uppercase">Waiting Final Link</button>
+                                    `;
+                                } else if (o.order_status === 'completed') {
+                                    const finishBtn = o.reviewRating > 0
+                                        ? `<button disabled class="px-4 py-2 border border-green-500/40 text-green-400/70 rounded-lg text-xs font-bold uppercase">Order Finished</button>`
+                                        : `<button onclick="openCompleteOrder('${o.id}')" class="px-4 py-2 bg-purple-600 text-white rounded-lg text-xs font-bold uppercase shadow-lg shadow-purple-600/30">Selesaikan Order</button>`;
+                                    actionBtnHTML = `
+                                        <a href="${o.final_url_link || o.final_revisi_url_link || '#'}" target="_blank" class="px-4 py-2 bg-white text-black rounded-lg text-xs font-bold uppercase">Download Final</a>
+                                        ${finishBtn}
+                                    `;
+                                } else {
+                                    actionBtnHTML = `<button disabled class="px-4 py-2 border border-white/10 text-gray-500 rounded-lg text-xs font-bold uppercase">Processing</button>`;
+                                }
+
+                                let sampleTrackingHTML = '';
+                                if (o.sampleShipping && o.sampleShipping.enabled) {
+                                    const ss = o.sampleShipping;
+                                    sampleTrackingHTML = `
+                                        <div class="mt-4 bg-yellow-500/5 border border-yellow-500/30 p-4 rounded-xl">
+                                            <p class="text-[10px] font-bold uppercase text-yellow-500 tracking-widest mb-2"><i class="ph-bold ph-package"></i> Tracking Pengiriman Sample</p>
+                                            <div class="space-y-2 mb-2">
+                                                <p class="text-xs text-white">Status: <span class="uppercase font-bold">${ss.shippingStatus}</span></p>
+                                                ${ss.resiNumber ? `<p class="text-[10px] text-gray-400">Resi: <span class="text-white font-mono">${ss.resiNumber}</span></p>` : ''}
+                                            </div>
+                                            ${ss.shippingStatus === 'received' ? `
+                                                <div class="mt-2 p-3 bg-green-500/10 border border-green-500/20 rounded-lg animate-fade-in">
+                                                    <p class="text-[10px] text-green-400 font-bold mb-1"><i class="ph-bold ph-check-circle"></i> Diterima oleh Tim Yougency</p>
+                                                    <p class="text-[10px] text-gray-300 italic mb-2">"${ss.ownerAcceptNotes || 'Barang telah diterima dengan baik oleh tim gudang kami.'}"</p>
+                                                    ${ss.ownerAcceptImage ? `<img src="${ss.ownerAcceptImage}" class="w-16 h-16 object-cover rounded border border-white/10 shadow-lg">` : ''}
+                                                </div>
+                                            ` : ''}
+                                            ${ss.shippingStatus === 'pending' || (ss.enabled && !ss.resiNumber) ? `
+                                                <button onclick="openCustomerShipmentUpdate('${o.id}')" class="mt-2 w-full py-2 bg-yellow-500/20 text-yellow-500 rounded text-[10px] font-bold uppercase hover:bg-yellow-500/30 border border-yellow-500/30">Update Resi Pengiriman</button>
+                                            ` : ''}
+                                        </div>
+                                    `;
+                                }
+
+                                let returnTrackingHTML = '';
+                                if (o.sampleReturn && o.sampleReturn.enabled) {
+                                    const sr = o.sampleReturn;
+                                    returnTrackingHTML = `
+                                        <div class="mt-3 bg-blue-500/5 border border-blue-500/30 p-4 rounded-xl">
+                                            <p class="text-[10px] font-bold uppercase text-blue-400 tracking-widest mb-2"><i class="ph-bold ph-arrow-counter-clockwise"></i> Tracking Pengembalian Aset</p>
+                                            <div class="text-xs space-y-2">
+                                                <p class="text-white">Status: <span class="uppercase font-bold">${sr.returnStatus}</span></p>
+                                                ${sr.returnStatus === 'shipped' ? `
+                                                    <div class="p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg animate-pulse">
+                                                        <p class="text-[10px] text-blue-400 font-bold mb-1">Aset sedang dikirim balik ke Anda!</p>
+                                                        <p class="text-[10px] text-gray-300">Nomor Resi: <span class="font-mono text-white">${sr.returnResiNumber}</span></p>
+                                                        <button onclick="confirmReturnReceived('${o.id}')" class="mt-3 w-full py-1.5 bg-blue-600 text-white rounded text-[10px] font-bold uppercase shadow-lg">Konfirmasi Diterima</button>
+                                                    </div>
+                                                ` : ''}
+                                                ${sr.returnStatus === 'received' ? `
+                                                    <div class="flex items-center gap-2 text-green-400 font-bold tracking-tighter">
+                                                        <i class="ph-bold ph-check-circle"></i> Selesai: Barang telah kembali ke Anda.
+                                                    </div>
+                                                ` : ''}
+                                            </div>
+                                        </div>
+                                    `;
+                                }
+
+                                let clauseBtn = o.buyerGuidanceClauses && o.buyerGuidanceClauses.length > 0 ?
+                                    `<button onclick="viewBuyerClauses('${o.id}')" class="px-3 py-1.5 border border-white/10 text-gray-400 rounded text-[10px] font-bold uppercase hover:bg-white/5 mt-2">View Clauses</button>` : '';
+
+                                let ratingDisplay = o.rating && o.rating > 0 ? `
+                                    <div class="mt-2 flex items-center gap-1">
+                                        ${'<i class="ph-fill ph-star text-yellow-500 text-xs"></i>'.repeat(o.rating)}
+                                        ${'<i class="ph ph-star text-gray-600 text-xs"></i>'.repeat(5 - o.rating)}
+                                    </div>
+                                ` : '';
+
+                                return `
+                                    <div class="glass-panel p-6 rounded-2xl border-l-4 border-${o.statusColor}-500">
+                                        <div class="flex flex-col md:flex-row gap-6 items-start md:items-center justify-between">
+                                            <div>
+                                                <div class="flex items-center gap-3 mb-2">
+                                                    <span class="bg-${o.statusColor}-500/20 text-${o.statusColor}-500 px-3 py-1 rounded-md text-[10px] font-bold uppercase tracking-widest border border-${o.statusColor}-500/50">${o.statusLabel}</span>
+                                                    <span class="text-gray-400 text-xs font-mono">${o.id}</span>
+                                                </div>
+                                                <h3 class="text-lg font-bold uppercase">${o.productName}</h3>
+                                                <p class="text-xs text-gray-400 mt-1">Dur: ${o.duration} | Del: ${o.delivery} | Rp ${o.price.toLocaleString()}</p>
+                                                ${ratingDisplay}
+                                            </div>
+                                        <div class="flex flex-wrap gap-2 w-full md:w-auto mt-4 md:mt-0 justify-end items-center">
+                                            ${clauseBtn}
+                                            ${actionBtnHTML}
+                                        </div>
+                                    </div>
+                                    ${renderOrderTimeline(o)}
+                                    ${sampleTrackingHTML}
+                                    ${returnTrackingHTML}
+                                </div>
+                            `;
+                            }).join('');
+                        }
+
+                        // Feedback
+                        let targetFeedbackId = null;
+
+                        function openFeedback(orderId) {
+                            targetFeedbackId = orderId;
+                            const m = document.getElementById('feedback-modal');
+                            let o = ORDERS.find(x => x.id === orderId);
+                            if (!o) {
+                                showAlert('Error', 'Order tidak ditemukan. Silakan refresh halaman.', 'error');
+                                return;
+                            }
+                            const canAccept = canAcceptCurrentDraft(o);
+                            const reviewLink = o?.pre_url_link || o?.pre_revisi_link || '#';
+                            const reviewType = o?.pre_revisi_link ? 'Review Revisi' : 'Review Draft';
+
+                            m.innerHTML = `
+                                <div class="bg-[#0f0f0f] border border-white/10 rounded-2xl max-w-sm w-full p-8 relative">
+                                    <button onclick="closeFeedback()" class="absolute top-4 right-4 text-gray-400 hover:text-white"><i class="ph-bold ph-x"></i></button>
+                                    <h2 class="text-xl font-bold uppercase mb-4 text-white text-center">${reviewType}</h2>
+                                    <p class="text-xs text-blue-400 text-center mb-3 break-words bg-blue-900/20 p-2 rounded">Link: ${reviewLink}</p>
+                                    <a href="${reviewLink}" target="_blank" class="w-full inline-block text-center py-2 mb-4 border border-blue-500/50 text-blue-400 hover:bg-blue-900/30 rounded-xl text-xs font-bold uppercase">Buka Link Video</a>
+                                    ${canAccept ? '' : `<div class="mb-4 p-3 rounded-lg border border-yellow-500/40 bg-yellow-500/10 text-yellow-400 text-[11px] uppercase tracking-widest font-bold">Update resi pengiriman sample dulu sebelum Accept Video.</div>`}
+                                    <div class="space-y-3" id="feedback-actions">
+                                        <button onclick="approveVideoDirectly('${o.id}')" ${canAccept ? '' : 'disabled'} class="w-full py-3 ${canAccept ? 'bg-green-600 hover:bg-green-500 text-white' : 'bg-gray-700 text-gray-400 cursor-not-allowed'} rounded-xl text-xs font-bold uppercase shadow-lg transition-colors">Accept Video</button>
+                                        ${o.revisiQuota > 0 ? `<button onclick="showRevisiFormHTML()" class="w-full py-3 border border-red-500/50 text-red-400 hover:bg-red-900/30 rounded-xl text-xs font-bold uppercase transition-colors">Ajukan Revisi (Sisa ${o.revisiQuota})</button>` : ''}
+                                    </div>
+                                    <div id="revisi-form-inline" class="hidden mt-4 pt-4 border-t border-white/10">
+                                        <textarea id="val-rev-note" rows="3" class="w-full bg-black border border-white/20 rounded-lg p-2 text-white text-xs mb-2" placeholder="Tulis catatan revisi..."></textarea>
+                                        <button onclick="submitRevisi('${o.id}')" class="w-full py-2 bg-red-600 rounded-lg text-white text-xs font-bold uppercase">Submit Revisi</button>
+                                    </div>
+                                </div>
+                            `;
+                            m.classList.remove('hidden');
+                            m.classList.add('flex');
+                        }
+
+                        function closeFeedback() {
+                            document.getElementById('feedback-modal').classList.add('hidden');
+                            document.getElementById('feedback-modal').classList.remove('flex');
+                        }
+
+                        function showRevisiFormHTML() {
+                            document.getElementById('feedback-actions').classList.add('hidden');
+                            document.getElementById('revisi-form-inline').classList.remove('hidden');
+                        }
+
+                        async function approveVideoDirectly(id) {
+                            const order = ORDERS.find(x => x.id === id);
+                            if (!canAcceptCurrentDraft(order)) {
+                                showAlert('Resi Diperlukan', 'Silakan update resi pengiriman sample sebelum melakukan Accept Video.', 'warning');
+                                return;
+                            }
+                            await patchOrder(id, { order_status: 'accepted' });
+                            closeFeedback();
+                            renderMonitoring();
+                            showAlert('Accepted', 'Draft disetujui. Menunggu final URL dari agency.', 'success');
+                        }
+
+                        async function submitRevisi(id) {
+                            const note = document.getElementById('val-rev-note').value;
+                            const order = ORDERS.find(o => o.id === id);
+                            const nextRevisionCount = Number(order?.revision_count || 0) + 1;
+                            await patchOrder(id, {
+                                order_status: 'request_revision',
+                                revision_brief: note || null,
+                                revision_count: nextRevisionCount
+                            });
+                            closeFeedback();
+                            renderMonitoring();
+                            showAlert("Revisi Dikirim", "Catatan revisi Anda telah berhasil dikirim ke tim.", "success");
+                        }
+
+                        // --- RATING & TESTIMONIAL SYSTEM ---
+                        function openCompleteOrder(orderId) {
+                            openRatingModal(orderId);
+                        }
+
+                        function openRatingModal(orderId) {
+                            const m = document.getElementById('feedback-modal');
+
+                            m.innerHTML = `
+                                <div class="bg-[#0f0f0f] border border-white/10 rounded-2xl max-w-md w-full p-8 relative shadow-2xl">
+                                    <button onclick="closeFeedback()" class="absolute top-4 right-4 text-gray-400 hover:text-white"><i class="ph-bold ph-x"></i></button>
+                                    <div class="text-center mb-6">
+                                        <div class="w-16 h-16 bg-green-600/20 rounded-full flex items-center justify-center mx-auto mb-4"><i class="ph-bold ph-check-circle text-green-500 text-3xl"></i></div>
+                                        <h2 class="text-xl font-bold uppercase text-white">Video Accepted!</h2>
+                                        <p class="text-xs text-gray-400 mt-2 uppercase tracking-widest">Berikan rating dan testimoni Anda</p>
+                                    </div>
+                                    <div class="mb-6">
+                                        <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-3 text-center">Rating</p>
+                                        <div class="flex justify-center gap-2" id="rating-stars">
+                                            ${[1, 2, 3, 4, 5].map(n => `<button onclick="setRatingStars(${n})" class="text-3xl transition-transform hover:scale-125" id="star-${n}"><i class="ph-fill ph-star text-yellow-500"></i></button>`).join('')}
+                                        </div>
+                                        <input type="hidden" id="val-rating" value="5">
+                                    </div>
+                                    <div class="mb-6">
+                                        <label class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-2 block">Komentar / Testimoni</label>
+                                        <textarea id="val-rating-comment" rows="4" class="w-full bg-black border border-white/20 rounded-lg p-4 text-white text-sm focus:outline-none focus:border-purple-500">Terima kasih, hasil kontennya sangat memuaskan! Sangat profesional dan sesuai dengan brief yang diberikan.</textarea>
+                                    </div>
+                                    <button onclick="submitRating('${orderId}')" class="w-full py-4 bg-purple-600 hover:bg-purple-500 rounded-xl font-bold uppercase text-white text-sm tracking-widest shadow-lg shadow-purple-600/30 transition-colors">Submit Rating & Testimoni</button>
+                                    <button onclick="skipRating('${orderId}')" class="w-full py-2 text-gray-500 hover:text-white text-xs uppercase font-bold tracking-widest mt-2 transition-colors">Lewati untuk saat ini</button>
+                                </div>
+                            `;
+                            m.classList.remove('hidden');
+                            m.classList.add('flex');
+                        }
+
+                        function setRatingStars(n) {
+                            document.getElementById('val-rating').value = n;
+
+                            for (let i = 1; i <= 5; i++) {
+                                const icon = document.querySelector(`#star-${i} i`);
+                                icon.className = i <= n ? 'ph-fill ph-star text-yellow-500' : 'ph ph-star text-gray-600';
+                            }
+                        }
+
+                        async function submitRating(orderId) {
+                            const rating = parseInt(document.getElementById('val-rating').value);
+                            const comment = document.getElementById('val-rating-comment').value;
+                            const { error } = await window.supabaseClient
+                                .from('order_reviews')
+                                .upsert({
+                                    order_id: orderId,
+                                    rating: rating,
+                                    comment: comment || null,
+                                    is_auto_rated: false
+                                }, { onConflict: 'order_id' });
+                            if (error) {
+                                console.error('submitRating error', error);
+                                showAlert('Rating Failed', 'Gagal menyimpan rating.', 'error');
+                                return;
+                            }
+                            closeFeedback();
+                            await loadOrders();
+                            renderMonitoring();
+                            showAlert("Rating Submitted", "Terima kasih atas rating dan testimoni Anda!", "success");
+                        }
+
+                        function skipRating(orderId) {
+                            closeFeedback();
+                            renderMonitoring();
+                            showAlert("Action Pending", "Silakan tunggu owner untuk mengirimkan link final.", "warning");
+                        }
+
+                        async function autoSubmitDefaultTestimonials() {
+                            try {
+                                const now = Date.now();
+                                const candidates = ORDERS.filter(o => {
+                                    if (o.order_status !== 'completed') return false;
+                                    if (Number(o.reviewRating || 0) > 0) return false;
+                                    const baseTs = o.updated_at || o.created_at;
+                                    if (!baseTs) return false;
+                                    const ageMs = now - new Date(baseTs).getTime();
+                                    return ageMs >= (48 * 60 * 60 * 1000);
+                                });
+                                if (candidates.length === 0) return;
+
+                                for (const o of candidates) {
+                                    const payload = {
+                                        order_id: o.id,
+                                        rating: 5,
+                                        comment: 'Auto completed by system after 2x24h without customer testimony.',
+                                        is_auto_rated: true
+                                    };
+                                    const { error } = await window.supabaseClient
+                                        .from('order_reviews')
+                                        .upsert(payload, { onConflict: 'order_id' });
+                                    if (error) console.warn('auto rating failed for order', o.id, error);
+                                }
+
+                                await loadOrders();
+                            } catch (e) {
+                                console.warn('autoSubmitDefaultTestimonials error', e);
+                            }
+                        }
+
+                        // --- BUYER GUIDANCE CLAUSE VIEWER ---
+                        function viewBuyerClauses(orderId) {
+                            const m = document.getElementById('feedback-modal');
+                            let o = ORDERS.find(x => x.id === orderId);
+                            if (!o || !o.buyerGuidanceClauses) return;
+
+                            const clausesHTML = o.buyerGuidanceClauses.map((c, idx) => `
+                                <div class="flex items-start gap-3 p-4 bg-black/50 border border-white/10 rounded-xl ${c.checked ? '' : 'opacity-40'}">
+                                    <div class="pt-0.5">
+                                        <div class="w-5 h-5 rounded flex items-center justify-center ${c.checked ? 'bg-green-600' : 'bg-gray-700'}">
+                                            ${c.checked ? '<i class="ph-bold ph-check text-white text-xs"></i>' : ''}
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <p class="text-sm text-white">${c.text}</p>
+                                        ${c.confirmedAt ? `<p class="text-[10px] text-green-400 mt-1 font-mono">Dikonfirmasi: ${new Date(c.confirmedAt).toLocaleString('id-ID')}</p>` : ''}
+                                    </div>
+                                </div>
+                            `).join('');
+
+                            m.innerHTML = `
+                                <div class="bg-[#0f0f0f] border border-white/10 rounded-2xl max-w-lg w-full p-8 relative shadow-2xl max-h-[90vh] overflow-y-auto">
+                                    <button onclick="closeFeedback()" class="absolute top-4 right-4 text-gray-400 hover:text-white"><i class="ph-bold ph-x"></i></button>
+                                    <h2 class="text-xl font-bold uppercase mb-2 text-white"><i class="ph-bold ph-book-open-text text-purple-500 mr-2"></i>Lampiran Klausul Buyer Guidance</h2>
+                                    <p class="text-xs text-gray-500 uppercase tracking-widest mb-6 border-b border-white/10 pb-4">Order: ${o.id} — read-only record</p>
+                                    <div class="space-y-3">${clausesHTML}</div>
+                                    <div class="mt-6 pt-4 border-t border-white/10">
+                                        <p class="text-[10px] text-gray-500 uppercase tracking-widest"><i class="ph-bold ph-lock text-gray-600 mr-1"></i>Dokumen ini tidak dapat diedit dan berlaku sebagai bukti konfirmasi kesepakatan.</p>
+                                    </div>
+                                </div>
+                            `;
+                            m.classList.remove('hidden');
+                            m.classList.add('flex');
+                        }
+
+                        // --- SAMPLE TRACKING ACTIONS (CUSTOMER SIDE) ---
+                        function openCustomerShipmentUpdate(orderId) {
+                            const m = document.getElementById('feedback-modal');
+                            m.innerHTML = `
+                                <div class="bg-[#0f0f0f] border border-white/10 rounded-2xl max-w-md w-full p-8 relative shadow-2xl">
+                                    <button onclick="closeFeedback()" class="absolute top-4 right-4 text-gray-400 hover:text-white"><i class="ph-bold ph-x"></i></button>
+                                    <h2 class="text-xl font-bold uppercase mb-4 text-white text-center"><i class="ph-bold ph-package text-yellow-500 mr-2"></i>Update Resi Pengiriman</h2>
+                                    <div class="space-y-4">
+                                        <div class="space-y-2">
+                                            <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Nomor Resi</label>
+                                            <input type="text" id="upd-resi" class="w-full bg-black border border-white/20 rounded-lg p-4 text-white focus:outline-none focus:border-yellow-500 text-sm font-mono" placeholder="Masukkan nomor resi...">
+                                        </div>
+                                        <div class="space-y-2">
+                                            <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Upload Bukti Resi (Optional)</label>
+                                            <input type="file" id="upd-resi-proof" accept="image/*" onchange="previewUpdResi(this)"
+                                                class="w-full bg-black border border-white/20 rounded-lg p-3 text-white text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:uppercase file:font-semibold file:bg-yellow-600 file:text-white hover:file:bg-yellow-700">
+                                            <div id="upd-resi-preview" class="hidden mt-2">
+                                                <img id="upd-resi-img" class="w-24 h-24 object-cover rounded-lg border border-white/20">
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <button onclick="submitShipmentUpdate('${orderId}')" class="w-full py-4 bg-yellow-500 hover:bg-yellow-400 text-black rounded-xl font-bold uppercase text-sm tracking-widest mt-6 shadow-lg">Update Pengiriman</button>
+                                </div>
+                            `;
+                            m.classList.remove('hidden');
+                            m.classList.add('flex');
+                        }
+
+                        async function previewUpdResi(input) {
+                            if (input.files && input.files[0]) {
+                                const compressed = await compressImageToWebP(input.files[0], 200);
+                                state.tempResiProof = compressed;
+                                document.getElementById('upd-resi-img').src = compressed;
+                                document.getElementById('upd-resi-preview').classList.remove('hidden');
+                            }
+                        }
+
+                        async function submitShipmentUpdate(orderId) {
+                            const resi = document.getElementById('upd-resi').value;
+
+                            if (!resi) {
+                                showAlert('Input Required', 'Nomor resi wajib diisi.', 'warning');
+                                return;
+                            }
+
+                            const updated = {
+                                sampleShipping: {
+                                    resiNumber: resi,
+                                    proofImage: state.tempResiProof || (ORDERS.find(o=>o.id===orderId)?.sampleShipping?.proofImage),
+                                    shippingStatus: 'shipped',
+                                    shippedAt: new Date().toISOString()
+                                }
+                            };
+
+                            await patchOrder(orderId, updated);
+
+                            state.tempResiProof = null;
+                            closeFeedback();
+                            renderMonitoring();
+                            showAlert('Success', 'Resi pengiriman berhasil diupdate!', 'success');
+                        }
+
+                        async function confirmReturnReceived(orderId) {
+                            if (!confirm('Konfirmasi bahwa barang sample/aset fisik sudah diterima kembali?')) return;
+
+                            const updated = {
+                                sampleReturn: {
+                                    returnStatus: 'received',
+                                    returnReceivedAt: new Date().toISOString(),
+                                    customerConfirmedAt: new Date().toISOString()
+                                }
+                            };
+
+                            await patchOrder(orderId, updated);
+                            renderMonitoring();
+                            showAlert('Aset Diterima', 'Penerimaan kembali barang berhasil dikonfirmasi!', 'success');
+                        }
+
+                        // repairOrders now just ensures ORDERS array has consistent fields; not persisted locally
+                        function repairOrders() {
+                            ORDERS = ORDERS.map(o => {
+                                if (!o.updatedAt) {
+                                    o.updatedAt = o.createdAt || new Date().toISOString();
+                                }
+                                if (!o.statusHistory) {
+                                    o.statusHistory = [{
+                                        status: o.status, changedAt: o.updatedAt, note: 'Legacy order imported to production schema.'
+                                    }];
+                                }
+                                return o;
+                            });
+                        }
+
+                        // Init
+                        window.onload = async () => {
+                            await loadServicePriceConfig();
+                            await loadBuyerGuidanceConfig();
+                            await loadPaymentConfig();
+                            await loadCatalog();
+                            await loadOrders();
+                            await autoSubmitDefaultTestimonials();
+                            repairOrders(); // ensure structure
+                        }
+
+                            ;
+
+                    </script>
+</body>
+
+</html>

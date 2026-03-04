@@ -1,0 +1,2961 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Owner Dashboard - Yougency Studio</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet">
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: { extend: { fontFamily: { sans: ['"Space Grotesk"', 'sans-serif'] }, colors: { 'agency-purple': '#6D28D9', 'agency-black': '#0f0f0f' } } }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #050505;
+            color: white;
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .menu-item.active {
+            background-color: #6D28D9;
+            border-color: #a855f7;
+            color: white;
+        }
+
+        /* Scrollbar styling */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #0f0f0f;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #374151;
+            border-radius: 10px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #6D28D9;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- Supabase Integration -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="config.js"></script>
+    <script src="services/supabase-client.js"></script>
+
+    <script>
+        // Auth Guard
+        const OWNER_ACTIVE_TAB_KEY = 'yougency_owner_active_tab';
+        let authReady = false;
+        const OWNER_AUTH_TOKEN_PATTERN = /^sb-.*-auth-token$/;
+
+        function sleep(ms) {
+            return new Promise((resolve) => setTimeout(resolve, ms));
+        }
+
+        function hasPersistedAuthToken() {
+            try {
+                for (let i = 0; i < localStorage.length; i++) {
+                    const key = localStorage.key(i);
+                    if (key && OWNER_AUTH_TOKEN_PATTERN.test(key)) return true;
+                }
+            } catch (e) {
+                console.warn('Unable to check persisted auth token', e);
+            }
+            return false;
+        }
+
+        function escapeHtml(text) {
+            const value = String(text || '');
+            return value
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        async function checkAuth() {
+            if (typeof Supabase === 'undefined') return;
+            let user = null;
+            for (let i = 0; i < 30; i++) {
+                const { data: sessionData } = await window.supabaseClient.auth.getSession();
+                user = sessionData?.session?.user || null;
+                if (user) break;
+                await sleep(200);
+            }
+
+            if (!user) {
+                // If auth token exists in storage, refresh may still be restoring session.
+                if (hasPersistedAuthToken()) {
+                    for (let i = 0; i < 20; i++) {
+                        user = await window.Supabase.getCurrentUser();
+                        if (user) break;
+                        await sleep(200);
+                    }
+                }
+                if (!user) {
+                    for (let i = 0; i < 12; i++) {
+                        user = await window.Supabase.getCurrentUser();
+                        if (user) break;
+                        await sleep(200);
+                    }
+                }
+            }
+
+            if (!user) {
+                window.location.href = 'agency-login.html';
+                return;
+            }
+
+            // Check role from profile
+            try {
+                const { data: profile } = await window.supabaseClient
+                    .from('users')
+                    .select('role')
+                    .eq('id', user.id)
+                    .maybeSingle();
+
+                const role = profile?.role || user?.user_metadata?.role || user?.app_metadata?.role || null;
+                if (!role || !['owner', 'super_admin', 'agency', 'admin', 'editor', 'viewer'].includes(role)) {
+                    console.error('Unauthorized role:', profile?.role);
+                    window.location.href = 'agency-login.html';
+                    return;
+                }
+                authReady = true;
+            } catch (err) {
+                // Avoid false logout on transient network errors during refresh.
+                console.warn('Guard warning (will keep current session):', err);
+                authReady = true;
+            }
+        }
+        checkAuth();
+
+        window.logoutUser = async () => {
+            if (typeof Supabase !== 'undefined') await window.Supabase.signOut();
+            localStorage.removeItem('current_user');
+            localStorage.removeItem('auth_token');
+            window.location.href = 'agency-login.html';
+        };
+    </script>
+</head>
+
+<body class="font-sans antialiased text-white min-h-screen flex">
+
+    <!-- Sidebar Overlay (Mobile) -->
+    <div id="sidebar-overlay" onclick="toggleSidebar()"
+        class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[45] hidden transition-opacity duration-300 opacity-0">
+    </div>
+
+    <!-- Sidebar Menu -->
+    <aside id="sidebar-menu"
+        class="w-72 glass-panel border-r border-white/10 flex flex-col fixed h-full z-50 transition-transform duration-300 -translate-x-full lg:translate-x-0">
+        <div class="h-20 flex flex-shrink-0 items-center px-6 border-b border-white/10 bg-black">
+            <h1 class="text-xl font-bold uppercase tracking-wider text-purple-500">OWNER PANEL</h1>
+        </div>
+
+        <nav class="flex-grow p-4 space-y-2 overflow-y-auto pt-6 text-[13px]">
+            <button onclick="switchTab('analytics')" id="nav-analytics"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-trend-up text-lg"></i> Sales Analytics
+            </button>
+            <button onclick="switchTab('monitoring')" id="nav-monitoring"
+                class="menu-item active flex items-center gap-3 w-full p-3 rounded-lg font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-chart-line-up text-lg"></i> Monitoring Orders
+            </button>
+            <button onclick="switchTab('category')" id="nav-category"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-folder-plus text-lg"></i> Create Category
+            </button>
+            <button onclick="switchTab('product')" id="nav-product"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-package text-lg"></i> Product Mgmt.
+            </button>
+            <button onclick="switchTab('customer')" id="nav-customer"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-users text-lg"></i> Customer List Data
+            </button>
+            <button onclick="switchTab('history')" id="nav-history"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-clock-counter-clockwise text-lg"></i> History Orders
+            </button>
+
+            <div class="pt-6 pb-2 border-t border-white/10 mt-4">
+                <span class="text-[10px] uppercase tracking-widest text-purple-600 font-bold px-3">Configuration</span>
+            </div>
+
+            <button onclick="switchTab('content')" id="nav-content"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-layout text-lg"></i> Content Mgmt
+            </button>
+            <button onclick="switchTab('service')" id="nav-service"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-timer text-lg"></i> Service Price Config
+            </button>
+            <button onclick="switchTab('guidance')" id="nav-guidance"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-book-open-text text-lg"></i> Buyer Guidance
+            </button>
+            <button onclick="switchTab('payment')" id="nav-payment"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-credit-card text-lg"></i> Payment Config
+            </button>
+            <button onclick="switchTab('testimony')" id="nav-testimony"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-chat-circle-text text-lg"></i> Testimony Config
+            </button>
+
+            <div class="pt-6 pb-2 border-t border-white/10 mt-4">
+                <span class="text-[10px] uppercase tracking-widest text-red-500 font-bold px-3">Owner Only</span>
+            </div>
+
+            <button onclick="switchTab('roles')" id="nav-roles"
+                class="menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left">
+                <i class="ph-bold ph-shield-check text-lg"></i> Roles & Access
+            </button>
+        </nav>
+
+        <div class="p-4 border-t border-white/10 flex-shrink-0">
+            <a href="javascript:void(0)" onclick="logoutUser()"
+                class="flex items-center justify-center gap-2 w-full py-3 bg-red-600/20 text-red-500 rounded-lg hover:bg-red-600 hover:text-white transition-colors uppercase font-bold text-xs">
+                <i class="ph-bold ph-sign-out"></i> Logout
+            </a>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-grow p-4 md:p-8 ml-0 lg:ml-72 bg-[#050505] relative min-h-screen w-full lg:w-[calc(100%-18rem)]">
+
+        <!-- Mobile Header Bar -->
+        <div
+            class="lg:hidden flex items-center justify-between p-4 mb-4 border border-white/10 rounded-xl bg-black/50 backdrop-blur-md">
+            <h1 class="text-sm font-bold uppercase tracking-wider text-purple-500">OWNER PANEL</h1>
+            <button onclick="toggleSidebar()"
+                class="w-10 h-10 border border-white/20 rounded-lg flex items-center justify-center text-white bg-white/5 active:scale-95 transition-transform">
+                <i class="ph-bold ph-list text-xl"></i>
+            </button>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- TAB 0: SALES ANALYTICS (NEW) -->
+        <!-- ========================================== -->
+        <section id="analytics-section" class="section-tab hidden animate-fade-in fade-in-up">
+            <header
+                class="flex flex-col md:flex-row md:justify-between md:items-end mb-10 border-b border-white/10 pb-6 gap-6">
+                <div>
+                    <h2 class="text-3xl md:text-4xl font-bold uppercase mb-2">Sales Analytics</h2>
+                    <p class="text-gray-400 uppercase tracking-widest text-xs md:text-sm">Monitor business performance
+                    </p>
+                </div>
+                <div class="flex flex-col gap-3">
+                    <div class="flex flex-wrap gap-2">
+                        <button id="anl-btn-today" onclick="applyAnalyticsPreset('today')"
+                            class="px-3 py-1.5 md:px-4 md:py-2 border border-white/20 text-gray-400 rounded-lg text-[10px] md:text-xs font-bold uppercase hover:bg-white/10">Today</button>
+                        <button id="anl-btn-yesterday" onclick="applyAnalyticsPreset('yesterday')"
+                            class="px-3 py-1.5 md:px-4 md:py-2 border border-white/20 text-gray-400 rounded-lg text-[10px] md:text-xs font-bold uppercase hover:bg-white/10">Yesterday</button>
+                        <button id="anl-btn-last7days" onclick="applyAnalyticsPreset('last_7_days')"
+                            class="px-3 py-1.5 md:px-4 md:py-2 border border-white/20 text-gray-400 rounded-lg text-[10px] md:text-xs font-bold uppercase hover:bg-white/10">Last
+                            7 Days</button>
+                        <button id="anl-btn-last30days" onclick="applyAnalyticsPreset('last_30_days')"
+                            class="px-3 py-1.5 md:px-4 md:py-2 border border-purple-500 text-purple-400 rounded-lg text-[10px] md:text-xs font-bold uppercase hover:bg-purple-900/30">Last
+                            30 Days</button>
+                    </div>
+                    <div class="flex flex-wrap items-end gap-2">
+                        <div class="space-y-1">
+                            <label class="text-[10px] uppercase tracking-widest text-gray-500 font-bold">From</label>
+                            <input id="anl-date-from" type="date"
+                                class="bg-black border border-white/20 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-[10px] uppercase tracking-widest text-gray-500 font-bold">To</label>
+                            <input id="anl-date-to" type="date"
+                                class="bg-black border border-white/20 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+                        </div>
+                        <button onclick="applyAnalyticsCustomRange()"
+                            class="px-3 py-2 border border-purple-500 text-purple-400 rounded-lg text-[10px] md:text-xs font-bold uppercase hover:bg-purple-900/30">Apply
+                            Range</button>
+                        <button onclick="resetAnalyticsToDefault()"
+                            class="px-3 py-2 border border-white/20 text-gray-400 rounded-lg text-[10px] md:text-xs font-bold uppercase hover:bg-white/10">Reset</button>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Sales Summary Widgets -->
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8 mt-4">
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Total Sales</p>
+                    <h3 class="text-2xl font-bold text-white font-mono break-all" id="stat-total-sales">Rp 0</h3>
+                    <p class="text-[10px] text-green-400 uppercase mt-2 font-bold"><i class="ph-bold ph-trend-up"></i>
+                        +12.5% this month</p>
+                </div>
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Total Orders</p>
+                    <h3 class="text-2xl font-bold text-white font-mono" id="stat-total-orders">0</h3>
+                    <p class="text-[10px] text-green-400 uppercase mt-2 font-bold"><i class="ph-bold ph-trend-up"></i>
+                        +5.2% this month</p>
+                </div>
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Avg. Order Value</p>
+                    <h3 class="text-2xl font-bold text-white font-mono break-all" id="stat-avg-value">Rp 0</h3>
+                    <p class="text-[10px] text-gray-400 uppercase mt-2 font-bold">Stable against last month</p>
+                </div>
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Top Rating Delivery</p>
+                    <h3 class="text-2xl font-bold text-yellow-500 font-mono flex items-center gap-1">4.9 <i
+                            class="ph-fill ph-star text-lg"></i></h3>
+                    <p class="text-[10px] text-green-400 uppercase mt-2 font-bold"><i class="ph-bold ph-trend-up"></i>
+                        95% Positive Feedback</p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                <!-- Main Chart -->
+                <div class="glass-panel rounded-2xl border border-white/10 p-6 lg:col-span-2">
+                    <h3
+                        class="text-sm font-bold uppercase mb-4 text-purple-400 tracking-widest border-b border-white/10 pb-4">
+                        Revenue Overview</h3>
+                    <div class="w-full h-64 relative">
+                        <canvas id="salesChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Leaderboards -->
+                <div class="flex flex-col gap-6">
+                    <div class="glass-panel p-6 rounded-2xl border border-white/10 flex-1">
+                        <h3
+                            class="text-xs font-bold uppercase mb-4 text-gray-400 tracking-widest border-b border-white/10 pb-2">
+                            Top 5 Sales Category</h3>
+                        <ul class="space-y-3 text-sm">
+                            <li class="flex justify-between items-center"><span
+                                    class="font-bold text-white uppercase">Cinematic</span><span
+                                    class="text-gray-400 font-mono text-xs">85%</span></li>
+                            <li class="flex justify-between items-center"><span
+                                    class="font-bold text-white uppercase">UGC</span><span
+                                    class="text-gray-400 font-mono text-xs">40%</span></li>
+                            <li class="flex justify-between items-center"><span
+                                    class="font-bold text-white uppercase">Edukasi</span><span
+                                    class="text-gray-400 font-mono text-xs">15%</span></li>
+                        </ul>
+                    </div>
+                    <div class="glass-panel p-6 rounded-2xl border border-white/10 flex-1">
+                        <h3
+                            class="text-xs font-bold uppercase mb-4 text-gray-400 tracking-widest border-b border-white/10 pb-2">
+                            Top 5 Customer Spending</h3>
+                        <ul class="space-y-3 text-sm" id="top-customers-list">
+                        </ul>
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-panel p-6 rounded-2xl border border-white/10 mt-8">
+                <h3
+                    class="text-xs font-bold uppercase mb-4 text-gray-400 tracking-widest border-b border-white/10 pb-2">
+                    Top 5 Highest Rate Content</h3>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="top-content-list">
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 1: MONITORING ORDERS -->
+        <!-- ========================================== -->
+        <section id="monitoring-section" class="section-tab hidden animate-fade-in fade-in-up">
+            <header
+                class="flex flex-col md:flex-row md:justify-between md:items-end mb-10 border-b border-white/10 pb-6 gap-4">
+                <div>
+                    <h2 class="text-3xl md:text-4xl font-bold uppercase mb-2">Monitoring Orders</h2>
+                    <p class="text-gray-400 uppercase tracking-widest text-xs md:text-sm">Manage client content orders
+                        and update
+                        links</p>
+                </div>
+            </header>
+
+            <div class="glass-panel rounded-2xl overflow-hidden border border-white/10">
+                <div class="overflow-x-auto min-h-[50vh]">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr
+                                class="text-[10px] uppercase tracking-widest text-gray-500 border-b border-white/10 bg-black/50">
+                                <th class="p-4">Order Details</th>
+                                <th class="p-4">Product Overview</th>
+                                <th class="p-4">Payment & SLA</th>
+                                <th class="p-4 text-center">Action Workflow</th>
+                            </tr>
+                        </thead>
+                        <tbody class="text-sm" id="owner-orders-table">
+                            <!-- Dynamics Orders Render -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 2: CREATE CATEGORY -->
+        <!-- ========================================== -->
+        <section id="category-section" class="section-tab hidden animate-fade-in fade-in-up max-w-4xl">
+            <header class="mb-10 border-b border-white/10 pb-6">
+                <h2 class="text-4xl font-bold uppercase mb-2">Create Category</h2>
+                <p class="text-gray-400 uppercase tracking-widest text-sm">Manage product categories</p>
+            </header>
+
+            <div class="glass-panel p-6 rounded-2xl border border-white/10 mb-8">
+                <form id="form-category" onsubmit="saveCategory(event)"
+                    class="flex flex-col md:flex-row gap-4 md:items-end">
+                    <div class="flex-grow space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Category Name</label>
+                        <input type="text" id="cat-name" required
+                            class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm"
+                            placeholder="e.g. UGC, Cinematic, Edukasi">
+                    </div>
+                    <button type="submit"
+                        class="px-8 py-3 bg-purple-600 hover:bg-purple-500 text-white rounded-xl uppercase font-bold tracking-widest transition-colors h-[46px] md:w-auto">Add</button>
+                </form>
+            </div>
+
+            <div class="glass-panel rounded-2xl border border-white/10 overflow-hidden">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr
+                            class="text-[10px] uppercase tracking-widest text-gray-500 border-b border-white/10 bg-black/50">
+                            <th class="p-4">ID</th>
+                            <th class="p-4 w-full">Category Name</th>
+                            <th class="p-4 text-center">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="category-table" class="text-sm"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 3: CREATE PRODUCT -->
+        <!-- ========================================== -->
+        <section id="product-section" class="section-tab hidden animate-fade-in fade-in-up max-w-5xl">
+            <header class="mb-10 border-b border-white/10 pb-6">
+                <h2 class="text-4xl font-bold uppercase mb-2">Create Product</h2>
+                <p class="text-gray-400 uppercase tracking-widest text-sm">Add catalog items available for customers</p>
+            </header>
+
+            <form id="form-product" onsubmit="saveProduct(event)"
+                class="glass-panel p-8 rounded-2xl border border-white/10 space-y-8">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Product Name</label>
+                        <input type="text" id="prod-name" required
+                            class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm"
+                            placeholder="e.g. Cinematic Brand Story">
+                        <input type="hidden" id="prod-edit-id">
+                    </div>
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Select Category</label>
+                        <select id="prod-cat" required
+                            class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 appearance-none text-sm"></select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-white/10">
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Video Preview
+                            URL</label>
+                        <input type="text" id="prod-video"
+                            class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm"
+                            placeholder="https://supabase.co/storage/...">
+                    </div>
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Thumbnail Image
+                            URL</label>
+                        <input type="text" id="prod-img"
+                            class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm"
+                            placeholder="https://images.unsplash.com/...">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-white/10">
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Base Price
+
+                            (IDR)</label>
+                        <input type="number" id="prod-price" required value="200000" min="0"
+                            class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm font-mono">
+                    </div>
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Discounted Price (IDR -
+                            Optional)</label>
+                        <input type="number" id="prod-disc-price" min="0"
+                            class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm font-mono"
+                            placeholder="Set if discount applied">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8 pt-4 border-t border-white/10">
+                    <!-- Durasi Checkbox -->
+                    <div>
+                        <label class="text-xs uppercase font-bold text-purple-400 tracking-widest mb-3 block">Durasi
+                            Konten Options</label>
+                        <div class="space-y-2 bg-black p-4 rounded-xl border border-white/10">
+                            <label class="flex items-center gap-3 text-sm cursor-pointer"><input type="checkbox"
+                                    name="durasi" value="30 Detik" checked class="w-4 h-4 accent-purple-600"> 30
+                                Detik</label>
+                            <label class="flex items-center gap-3 text-sm cursor-pointer"><input type="checkbox"
+                                    name="durasi" value="60 Detik" checked class="w-4 h-4 accent-purple-600"> 60
+                                Detik</label>
+                            <label class="flex items-center gap-3 text-sm cursor-pointer"><input type="checkbox"
+                                    name="durasi" value="90 Detik" class="w-4 h-4 accent-purple-600"> 90 Detik</label>
+                            <div class="flex items-center gap-2 mt-2 pt-2 border-t border-white/10">
+                                <span class="text-xs text-gray-500 uppercase font-bold">Custom:</span>
+                                <input type="text" id="prod-durasi-custom"
+                                    class="bg-white/5 border border-white/20 rounded p-1.5 text-xs text-white flex-grow"
+                                    placeholder="e.g. 15 Detik">
+                            </div>
+                        </div>
+                    </div>
+                    <!-- Delivery Checkbox -->
+                    <div>
+                        <label class="text-xs uppercase font-bold text-purple-400 tracking-widest mb-3 block">Waktu
+                            Delivery Options</label>
+                        <div class="space-y-2 bg-black p-4 rounded-xl border border-white/10">
+                            <label class="flex items-center gap-3 text-sm cursor-pointer"><input type="checkbox"
+                                    name="delivery" value="12 Jam (INSTANT)" checked class="w-4 h-4 accent-purple-600">
+                                12 Jam (INSTANT)</label>
+                            <label class="flex items-center gap-3 text-sm cursor-pointer"><input type="checkbox"
+                                    name="delivery" value="1 Day" checked class="w-4 h-4 accent-purple-600"> 1
+                                Day</label>
+                            <label class="flex items-center gap-3 text-sm cursor-pointer"><input type="checkbox"
+                                    name="delivery" value="2 Days" checked class="w-4 h-4 accent-purple-600"> 2
+                                Days</label>
+                            <label class="flex items-center gap-3 text-sm cursor-pointer"><input type="checkbox"
+                                    name="delivery" value="3 Days" checked class="w-4 h-4 accent-purple-600"> 3
+                                Days</label>
+                        </div>
+                    </div>
+                </div>
+
+                <div
+                    class="pt-4 border-t border-white/10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+                    <label class="flex items-center gap-3 cursor-pointer">
+                        <input type="checkbox" id="prod-top" class="w-5 h-5 accent-yellow-500">
+                        <span class="text-sm font-bold uppercase tracking-widest text-yellow-500">Enable Top Recommended
+                            (Highlights Tag)</span>
+                    </label>
+                    <div class="flex gap-4 w-full md:w-auto">
+                        <button type="button" onclick="cancelEditProduct()" id="btn-cancel-prod"
+                            class="flex-1 md:flex-none px-8 py-4 border border-white/20 text-white rounded-xl uppercase font-bold tracking-widest hover:bg-white/5 transition-colors hidden">Cancel</button>
+                        <button type="submit"
+                            class="flex-1 md:flex-none px-10 py-4 bg-purple-600 hover:bg-purple-500 text-white rounded-xl uppercase font-bold tracking-widest shadow-lg shadow-purple-600/30">Save
+                            Product</button>
+                    </div>
+                </div>
+            </form>
+
+            <div class="glass-panel rounded-2xl border border-white/10 overflow-hidden mt-8 overflow-x-auto">
+                <table class="min-w-[800px] w-full text-left border-collapse">
+                    <thead>
+                        <tr
+                            class="text-[10px] uppercase tracking-widest text-gray-500 border-b border-white/10 bg-black/50">
+                            <th class="p-4">Product Info</th>
+                            <th class="p-4">Media</th>
+                            <th class="p-4">Price / Attributes</th>
+                            <th class="p-4 text-center">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="product-table-body" class="text-sm"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 4: CUSTOMER LIST DATA -->
+        <!-- ========================================== -->
+        <section id="customer-section" class="section-tab hidden animate-fade-in fade-in-up">
+            <header
+                class="flex flex-col md:flex-row md:justify-between md:items-end mb-10 border-b border-white/10 pb-6 gap-4">
+                <div>
+                    <h2 class="text-3xl md:text-4xl font-bold uppercase mb-2">Customer Database</h2>
+                    <p class="text-gray-400 uppercase tracking-widest text-xs md:text-sm">List of registered clients and
+                        info</p>
+                </div>
+            </header>
+            <div class="glass-panel rounded-2xl overflow-hidden border border-white/10 overflow-x-auto">
+                <table class="min-w-[800px] w-full text-left border-collapse">
+                    <thead>
+                        <tr
+                            class="text-[10px] uppercase tracking-widest text-gray-500 border-b border-white/10 bg-black/50">
+                            <th class="p-4">Customer Name</th>
+                            <th class="p-4">Phone Number</th>
+                            <th class="p-4 w-1/2">Address</th>
+                            <th class="p-4">Joined Date</th>
+                        </tr>
+                    </thead>
+                    <tbody class="text-sm" id="customer-table-body">
+                        <!-- Demodata -->
+                        <tr class="border-b border-white/10 hover:bg-white/5">
+                            <td class="p-4 font-bold uppercase">Demo User</td>
+                            <td class="p-4 font-mono text-purple-400">+62 811 2222 3333</td>
+                            <td class="p-4">Jl. SCBD Suites Lt. 12, Sudirman, Jakarta</td>
+                            <td class="p-4 text-xs font-mono text-gray-400">2026-01-10</td>
+                        </tr>
+                        <tr class="border-b border-white/10 hover:bg-white/5">
+                            <td class="p-4 font-bold uppercase">John Doe</td>
+                            <td class="p-4 font-mono text-purple-400">+62 822 5555 7777</td>
+                            <td class="p-4">Jl. Merdeka Barat No. 2, Bandung</td>
+                            <td class="p-4 text-xs font-mono text-gray-400">2026-02-15</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 5: HISTORY ORDERS -->
+        <!-- ========================================== -->
+        <section id="history-section" class="section-tab hidden animate-fade-in fade-in-up">
+            <header
+                class="flex flex-col md:flex-row md:justify-between md:items-end mb-10 border-b border-white/10 pb-6 gap-4">
+                <div>
+                    <h2 class="text-3xl md:text-4xl font-bold uppercase mb-2">Order History</h2>
+                    <p class="text-gray-400 uppercase tracking-widest text-xs md:text-sm">Completed & Cancelled Orders
+                        including
+                        Ratings</p>
+                </div>
+            </header>
+            <div class="glass-panel rounded-2xl overflow-hidden border border-white/10 overflow-x-auto"
+                id="history-container">
+                <!-- Rendered remotely if completed exist -->
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 6: CONTENT CONFIGURATION -->
+        <!-- ========================================== -->
+        <section id="content-section" class="section-tab hidden animate-fade-in fade-in-up max-w-5xl">
+            <header class="mb-8 border-b border-white/10 pb-6">
+                <h2 class="text-4xl font-bold uppercase mb-2">Content Management</h2>
+                <p class="text-gray-400 uppercase tracking-widest text-sm">Global Landing Page Configuration</p>
+            </header>
+
+            <div class="space-y-6">
+                <!-- Hero Section -->
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <h3 class="text-lg font-bold uppercase border-b border-white/10 pb-2 mb-4 text-purple-400">1. Hero
+                        Section</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Video/BG Source (Supabase
+                                URL)</label>
+                            <input type="text" id="hero-video"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Direct Link Action (CTA)</label>
+                            <input type="text" id="hero-cta"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1 col-span-2">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Headline Overlay Text</label>
+                            <input type="text" id="hero-headline"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3D Showcase -->
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <h3 class="text-lg font-bold uppercase border-b border-white/10 pb-2 mb-4 text-purple-400">2. 3D
+                        Showcase Highlights</h3>
+                    <div id="showcase-container" class="space-y-4">
+                        <!-- dynamic items -->
+                    </div>
+                    <button onclick="addShowcaseItem()"
+                        class="text-xs uppercase font-bold text-purple-400 hover:text-white mt-4">+ Add Another
+                        Video</button>
+                </div>
+
+                <!-- Ecosystem -->
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <h3 class="text-lg font-bold uppercase border-b border-white/10 pb-2 mb-4 text-purple-400">3.
+                        Ecosystem Sub-Brands</h3>
+                    <div id="ecosystem-container" class="space-y-2">
+                        <!-- dynamic items -->
+                    </div>
+                    <button onclick="addEcosystemItem()"
+                        class="text-xs uppercase font-bold text-purple-400 hover:text-white mt-4">+ Add
+                        Sub-Brand</button>
+                </div>
+
+                <!-- The Brains -->
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <h3 class="text-lg font-bold uppercase border-b border-white/10 pb-2 mb-4 text-purple-400">4. The
+                        Brains (Teams)</h3>
+                    <div id="brains-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        <!-- dynamic items -->
+                    </div>
+                    <button onclick="addBrainItem()"
+                        class="text-xs uppercase font-bold px-4 py-2 border border-purple-500 text-purple-400 rounded-lg hover:bg-purple-900/30 mt-6">+
+                        Add Team Profile</button>
+                </div>
+
+                <!-- Brand Info -->
+                <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                    <h3 class="text-lg font-bold uppercase border-b border-white/10 pb-2 mb-4 text-purple-400">5. Brand
+                        Profile Information</h3>
+                    <div class="space-y-4">
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Company Name</label>
+                            <input type="text" id="brand-company"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Location Address</label>
+                            <textarea id="brand-address"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white"></textarea>
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Email Contact</label>
+                            <input type="email" id="brand-email"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                    </div>
+                </div>
+
+                <button onclick="saveEntireConfig()"
+                    class="w-full py-4 bg-purple-600 hover:bg-purple-500 rounded-xl font-bold uppercase mt-6 shadow-lg shadow-purple-600/30 transition-all active:scale-[0.98]">Save
+                    Entire Configuration</button>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 7: SERVICE PRICE CONFIGURATION -->
+        <!-- ========================================== -->
+        <section id="service-section" class="section-tab hidden animate-fade-in fade-in-up max-w-4xl">
+            <header class="flex justify-between items-end mb-10 border-b border-white/10 pb-6">
+                <div>
+                    <h2 class="text-4xl font-bold uppercase mb-2">Service Time Pricing</h2>
+                    <p class="text-gray-400 uppercase tracking-widest text-sm">Manage Additional Prices for Delivery SLA
+                    </p>
+                </div>
+            </header>
+
+            <div class="glass-panel rounded-2xl p-8 border border-white/10 relative">
+                <div
+                    class="bg-yellow-500/10 border-l-4 border-yellow-500 p-4 mb-8 text-yellow-500 text-xs font-bold uppercase tracking-widest">
+                    <i class="ph-bold ph-warning-circle text-lg mb-1 block"></i>
+                    Semua harga yang diatur di bawah ini akan terkalkulasi ke Final Price Customer secara otomatis.
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8" id="sys-config-container">
+                    <!-- Config logic injected via JS -->
+                </div>
+
+                <div class="mt-8 pt-6 border-t border-white/10 text-right">
+                    <button onclick="saveSysConfig()"
+                        class="px-8 py-3 bg-purple-600 hover:bg-purple-500 text-white rounded-xl uppercase font-bold tracking-widest shadow-lg shadow-purple-600/30">
+                        Save Pricing
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <section id="guidance-section" class="section-tab hidden animate-fade-in fade-in-up max-w-4xl">
+            <header class="mb-10 border-b border-white/10 pb-6">
+                <h2 class="text-4xl font-bold uppercase mb-2">Buyer Guidance Config</h2>
+                <p class="text-gray-400 uppercase tracking-widest text-sm">Kelola klausul perjanjian yang wajib disetujui customer.</p>
+            </header>
+            <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                <div id="guidance-points" class="space-y-3"></div>
+                <button onclick="addGuidancePoint()" class="mt-4 text-xs uppercase font-bold text-purple-400 hover:text-white">+ Add Clause</button>
+                <div class="mt-6 text-right border-t border-white/10 pt-4">
+                    <button onclick="saveGuidanceConfig()" class="px-6 py-3 bg-purple-600 hover:bg-purple-500 rounded-xl font-bold uppercase text-xs tracking-widest">Save Guidance</button>
+                </div>
+            </div>
+        </section>
+        <section id="payment-section" class="section-tab hidden animate-fade-in fade-in-up max-w-4xl">
+            <header class="mb-10 border-b border-white/10 pb-6">
+                <h2 class="text-4xl font-bold uppercase mb-2">Payment Setup</h2>
+                <p class="text-gray-400 uppercase tracking-widest text-sm">Atur QRIS, nama bank, nomor rekening, dan info pembayaran.</p>
+            </header>
+            <div class="glass-panel p-6 rounded-2xl border border-white/10 space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="space-y-1">
+                        <label class="text-xs uppercase font-bold text-gray-400">Account Name</label>
+                        <input id="pay-account-name" class="w-full bg-black border border-white/20 rounded p-3 text-sm text-white" placeholder="PT Yougency Creative Studio">
+                    </div>
+                    <div class="space-y-1">
+                        <label class="text-xs uppercase font-bold text-gray-400">Bank Name</label>
+                        <input id="pay-bank-name" class="w-full bg-black border border-white/20 rounded p-3 text-sm text-white" placeholder="BCA / Mandiri / BNI">
+                    </div>
+                </div>
+                <div class="space-y-1">
+                    <label class="text-xs uppercase font-bold text-gray-400">Account Number</label>
+                    <input id="pay-account-number" class="w-full bg-black border border-white/20 rounded p-3 text-sm text-white font-mono" placeholder="8812929912">
+                </div>
+                <div class="space-y-1">
+                    <label class="text-xs uppercase font-bold text-gray-400">QRIS Image URL (Optional)</label>
+                    <input id="pay-qris-url" class="w-full bg-black border border-white/20 rounded p-3 text-sm text-white" placeholder="https://.../qris.png">
+                </div>
+                <div class="space-y-1">
+                    <label class="text-xs uppercase font-bold text-gray-400">Upload QRIS (Optional)</label>
+                    <input id="pay-qris-file" type="file" accept="image/*" onchange="previewPaymentQris(this)" class="w-full bg-black border border-white/20 rounded p-3 text-sm text-white file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:uppercase file:font-semibold file:bg-purple-600 file:text-white hover:file:bg-purple-700">
+                    <img id="pay-qris-preview" class="hidden mt-3 w-44 h-44 object-contain bg-white rounded-xl p-2 border border-white/10">
+                </div>
+                <div class="space-y-1">
+                    <label class="text-xs uppercase font-bold text-gray-400">Payment Notes (Optional)</label>
+                    <textarea id="pay-notes" rows="3" class="w-full bg-black border border-white/20 rounded p-3 text-sm text-white" placeholder="Instruksi tambahan pembayaran..."></textarea>
+                </div>
+                <div class="text-right border-t border-white/10 pt-4">
+                    <button onclick="savePaymentConfig()" class="px-6 py-3 bg-purple-600 hover:bg-purple-500 rounded-xl font-bold uppercase text-xs tracking-widest">Save Payment Config</button>
+                </div>
+            </div>
+        </section>
+
+        <section id="testimony-section" class="section-tab hidden animate-fade-in fade-in-up max-w-5xl">
+            <header class="mb-10 border-b border-white/10 pb-6">
+                <h2 class="text-4xl font-bold uppercase mb-2">Testimony Section Config</h2>
+                <p class="text-gray-400 uppercase tracking-widest text-sm">Pilih maksimal 10 testimoni aktif untuk landing page.</p>
+            </header>
+            <div class="glass-panel p-6 rounded-2xl border border-white/10">
+                <div class="flex items-center justify-between mb-4">
+                    <p class="text-xs uppercase tracking-widest text-gray-400">Selected: <span id="testimony-selected-count" class="text-purple-400 font-bold">0</span>/10</p>
+                    <button onclick="saveTestimonyConfig()" class="px-5 py-2 bg-purple-600 hover:bg-purple-500 rounded-lg font-bold uppercase text-xs tracking-widest">Save Active Testimony</button>
+                </div>
+                <div id="testimony-config-list" class="space-y-3"></div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB: ROLES & ACCESS MANAGEMENT -->
+        <!-- ========================================== -->
+        <section id="roles-section" class="section-tab hidden animate-fade-in fade-in-up max-w-5xl">
+            <header
+                class="flex flex-col md:flex-row md:justify-between md:items-end mb-10 border-b border-white/10 pb-6 gap-6">
+                <div>
+                    <h2 class="text-3xl md:text-4xl font-bold uppercase mb-2">Roles & Access Control</h2>
+                    <p class="text-gray-500 text-xs md:text-sm uppercase tracking-widest">Assign access per fitur untuk
+                        setiap
+                        anggota tim.</p>
+                </div>
+                <button onclick="openInviteModal()"
+                    class="px-6 py-3 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold uppercase text-xs tracking-widest shadow-lg shadow-purple-600/30 transition-colors w-full md:w-auto">
+                    <i class="ph-bold ph-plus mr-1"></i> Invite Member
+                </button>
+            </header>
+
+            <!-- Team Members Table -->
+            <div class="glass-panel rounded-2xl border border-white/10 overflow-hidden mb-8 overflow-x-auto">
+                <table class="min-w-[800px] w-full text-left text-sm">
+                    <thead class="border-b border-white/10 bg-white/5">
+                        <tr>
+                            <th class="p-4 text-xs uppercase font-bold text-gray-400 tracking-widest">Member</th>
+                            <th class="p-4 text-xs uppercase font-bold text-gray-400 tracking-widest">Role</th>
+                            <th class="p-4 text-xs uppercase font-bold text-gray-400 tracking-widest">Status</th>
+                            <th class="p-4 text-xs uppercase font-bold text-gray-400 tracking-widest text-right">Actions
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody id="team-table-body">
+                        <!-- Rendered via JS -->
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Permission Matrix (shown when editing a member) -->
+            <div id="permission-matrix-panel" class="hidden">
+                <div class="glass-panel rounded-2xl border border-purple-500/30 p-8">
+                    <div class="flex justify-between items-center mb-6 border-b border-white/10 pb-4">
+                        <div>
+                            <h3 class="text-xl font-bold uppercase text-white"><i
+                                    class="ph-bold ph-shield-check text-purple-500 mr-2"></i>Permission Matrix</h3>
+                            <p class="text-xs text-gray-500 uppercase tracking-widest mt-1" id="perm-member-name">
+                                Member: —</p>
+                        </div>
+                        <button onclick="closePermissionMatrix()"
+                            class="px-4 py-2 border border-white/10 text-gray-400 hover:text-white rounded-lg text-xs font-bold uppercase">
+                            <i class="ph-bold ph-x mr-1"></i> Close
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3" id="perm-grid">
+                        <!-- Generated permission toggles -->
+                    </div>
+                    <button onclick="savePermissions()"
+                        class="w-full py-4 bg-green-600 hover:bg-green-500 text-white rounded-xl font-bold uppercase text-sm tracking-widest mt-6 shadow-lg shadow-green-600/30 transition-colors">
+                        <i class="ph-bold ph-floppy-disk mr-1"></i> Save Permissions
+                    </button>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Modal Order Detail (General & Brief) -->
+    <div id="detail-modal"
+        class="fixed inset-0 z-[100] bg-black/90 backdrop-blur-md hidden items-center justify-center p-4">
+        <div
+            class="bg-[#0f0f0f] border border-white/10 rounded-2xl max-w-2xl w-full p-8 relative shadow-2xl max-h-[90vh] overflow-y-auto">
+            <button onclick="closeDetailModal()" class="absolute top-4 right-4 text-gray-400 hover:text-white"><i
+                    class="ph-bold ph-x text-2xl"></i></button>
+            <h2 class="text-xl font-bold uppercase border-b border-white/10 pb-4 mb-6">Order Detail <span
+                    id="mdl-order-id" class="text-gray-500 font-mono ml-2"></span></h2>
+
+            <div class="grid grid-cols-2 gap-6 mb-6">
+                <!-- Customer Info -->
+                <div class="bg-white/5 p-4 rounded-xl border border-white/10 space-y-2">
+                    <h3
+                        class="text-xs uppercase font-bold text-purple-400 tracking-widest border-b border-white/10 pb-1 mb-2">
+                        Customer Info</h3>
+                    <p class="text-sm font-bold uppercase" id="mdl-cust">Name</p>
+                    <p class="text-xs text-gray-400 font-mono">+62 811 1111 2222</p>
+                    <p class="text-xs text-gray-400">Jl. Jend. Sudirman Kav 21</p>
+                </div>
+                <!-- Product Selected -->
+                <div class="bg-white/5 p-4 rounded-xl border border-white/10 space-y-2">
+                    <h3
+                        class="text-xs uppercase font-bold text-purple-400 tracking-widest border-b border-white/10 pb-1 mb-2">
+                        Product Setup</h3>
+                    <p class="text-sm font-bold uppercase text-white" id="mdl-prod">Product Name</p>
+                    <div class="flex gap-2">
+                        <span class="px-2 py-0.5 bg-black border border-white/20 rounded text-[10px]"
+                            id="mdl-dur">Dur</span>
+                        <span class="px-2 py-0.5 bg-black border border-white/20 rounded text-[10px]"
+                            id="mdl-del">Del</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-black border border-white/10 rounded-xl p-6 space-y-4">
+                <h3 class="text-xs uppercase font-bold text-purple-400 tracking-widest border-b border-white/10 pb-2">
+                    Content Brief & Specs</h3>
+                <div>
+                    <span class="text-[10px] text-gray-500 uppercase tracking-widest block mb-1">Brief
+                        Description</span>
+                    <p class="text-sm text-gray-300 bg-white/5 p-3 rounded" id="mdl-brief">Brief text goes here.</p>
+                </div>
+                <div>
+                    <span class="text-[10px] text-gray-500 uppercase tracking-widest block mb-1">Media Reference</span>
+                    <a href="#" id="mdl-ref" target="_blank" class="text-xs text-blue-400 underline">Link Ref</a>
+                </div>
+                <div class="pt-4 border-t border-white/10 flex justify-between">
+                    <span class="text-sm uppercase font-bold text-gray-400">Final Price</span>
+                    <span class="text-xl uppercase font-bold text-purple-400 font-mono" id="mdl-price">IDR 0</span>
+                </div>
+            </div>
+
+            <!-- Dynamic: Sample Shipping Info -->
+            <div id="mdl-sample-shipping" class="hidden mt-6 space-y-4 pt-4 border-t border-white/10"></div>
+            <!-- Dynamic: Sample Return Info -->
+            <div id="mdl-sample-return" class="hidden mt-4 space-y-4 pt-4 border-t border-white/10"></div>
+            <!-- Dynamic: Buyer Guidance Clauses -->
+            <div id="mdl-clauses" class="hidden mt-4 space-y-4 pt-4 border-t border-white/10"></div>
+            <!-- Dynamic: Rating & Testimonial -->
+            <div id="mdl-rating" class="hidden mt-4 space-y-4 pt-4 border-t border-white/10"></div>
+        </div>
+    </div>
+
+    <!-- Modal Action Workflow (Accept Sample / Return) -->
+    <div id="action-modal"
+        class="fixed inset-0 z-[110] bg-black/95 backdrop-blur-md hidden items-center justify-center p-4">
+        <div class="bg-[#0f0f0f] border border-white/10 rounded-2xl max-w-md w-full p-8 relative shadow-2xl">
+            <button onclick="closeActionModal()" class="absolute top-4 right-4 text-gray-400 hover:text-white"><i
+                    class="ph-bold ph-x text-2xl"></i></button>
+            <h2 class="text-xl font-bold uppercase mb-2 text-white" id="action-modal-title">Action Workflow</h2>
+            <p class="text-[10px] text-gray-500 uppercase tracking-widest mb-6 border-b border-white/10 pb-4"
+                id="action-modal-subtitle">Order ID: </p>
+
+            <div id="action-modal-content" class="space-y-4">
+                <!-- Injected via JS -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Update Link Workflow -->
+    <div id="update-link-modal"
+        class="fixed inset-0 z-[100] bg-black/90 backdrop-blur-md hidden items-center justify-center p-4 pt-20">
+        <div class="bg-[#0f0f0f] border border-white/10 rounded-2xl max-w-lg w-full p-8 relative shadow-2xl">
+            <button onclick="closeUpdateModal()" class="absolute top-4 right-4 text-gray-400 hover:text-white"><i
+                    class="ph-bold ph-x text-2xl"></i></button>
+            <h2 class="text-2xl font-bold uppercase mb-2 text-white border-b border-white/10 pb-4">Update Project Links
+            </h2>
+            <p class="text-xs text-gray-400 uppercase tracking-widest mb-6" id="modal-order-id">Order ID: </p>
+
+            <form class="space-y-4" id="update-modal-form">
+                <!-- Injected Form Based on Order Status -->
+            </form>
+            <button onclick="saveURLs()" id="btn-save-url"
+                class="w-full py-4 bg-purple-600 hover:bg-purple-500 rounded-xl font-bold uppercase text-white transition-colors shadow-lg shadow-purple-600/30 mt-6 text-sm tracking-widest">
+                Save URLs and Push to Client
+            </button>
+        </div>
+        <div id="alert-modal"
+            class="fixed inset-0 z-[200] bg-black/80 backdrop-blur-sm hidden items-center justify-center p-4">
+            <div
+                class="bg-[#0f0f0f] border border-white/10 rounded-2xl max-w-sm w-full p-8 relative shadow-2xl text-center">
+                <div id="alert-icon" class="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
+                    <i class="ph-bold text-3xl"></i>
+                </div>
+                <h3 id="alert-title" class="text-xl font-bold uppercase text-white mb-2">Success</h3>
+                <p id="alert-message" class="text-xs text-gray-400 uppercase tracking-widest leading-relaxed mb-6">
+                    Action completed successfully!</p>
+                <button onclick="closeAlert()"
+                    class="w-full py-3 bg-white text-black rounded-xl font-bold uppercase text-sm tracking-widest hover:bg-gray-200 transition-colors">Okay</button>
+            </div>
+        </div>
+
+        <script>
+            // Data state (Supabase-first)
+            let sysConf = { '3d': 0, '2d': 100000, '1d': 200000, '12h': 500000 };
+            let localCats = [];
+            let localProducts = [];
+            let ownerOrders = [];
+            let customerRows = [];
+            let teamMembersCache = [];
+            let contentConfigCache = null;
+
+            function getDefaultContentConfig() {
+                return {
+                    hero: { video: 'https://supabase.co/storage/myvideo.mp4', cta: 'https://wa.me/62811', headline: 'CREATE VIRAL CONTENT.' },
+                    showcase: [{ video: 'https://supabase.co/storage/showcase1.mp4', link: '#', thumb: 'https://images.unsplash.com/photo-1621619856624-42fd193a0661?w=500' }],
+                    ecosystem: [{ name: 'Yougency Lab', logo: '', link: '#' }],
+                    brains: [
+                        { name: 'Sarah Jenkins', pos: 'Creative Director', img: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200' },
+                        { name: 'Marcus Cole', pos: 'Lead Strategy', img: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200' }
+                    ],
+                    brand: { company: 'PT Yougency Creative', address: 'Jl. Sudirman Kav 21, Jakarta Pusat', email: 'hello@yougency.id' }
+                };
+            }
+
+            async function loadLandingConfig(section, fallback = null) {
+                const { data, error } = await window.supabaseClient
+                    .from('landing_page_config')
+                    .select('value_text')
+                    .eq('section', section)
+                    .eq('key_name', 'default')
+                    .maybeSingle();
+                if (error) throw error;
+                if (!data || !data.value_text) return fallback;
+                try {
+                    return JSON.parse(data.value_text);
+                } catch (e) {
+                    console.warn('Invalid JSON in landing_page_config for section:', section, e);
+                    return fallback;
+                }
+            }
+
+            async function saveLandingConfig(section, valueObj) {
+                const payload = {
+                    section,
+                    key_name: 'default',
+                    value_text: JSON.stringify(valueObj),
+                    updated_at: new Date().toISOString(),
+                    is_active: true
+                };
+                const { error } = await window.supabaseClient
+                    .from('landing_page_config')
+                    .upsert(payload, { onConflict: 'section,key_name' });
+                if (error) throw error;
+            }
+
+            function mapOrderRow(row) {
+                const statusMap = {
+                    pending_payment: { label: 'Pending Payment', color: 'yellow' },
+                    waiting_confirmation: { label: 'Waiting Confirmation', color: 'blue' },
+                    process: { label: 'Processing Content', color: 'blue' },
+                    request_revision: { label: 'Request Revision', color: 'red' },
+                    need_action: { label: 'Waiting Client Review', color: 'gray' },
+                    need_action_revisi: { label: 'Waiting Client Review (Revisi)', color: 'gray' },
+                    accepted: { label: 'Accepted', color: 'green' },
+                    completed: { label: 'Completed', color: 'green' },
+                    rejected: { label: 'Rejected', color: 'red' }
+                };
+                const step1 = row.form_step_1_data || {};
+                const step2 = row.form_step_2_data || {};
+                const step3 = row.form_step_3_data || {};
+                const review = Array.isArray(row.review) ? row.review[0] : row.review;
+                const mapped = {
+                    ...row,
+                    id: row.id,
+                    customer: row.users?.full_name || row.users?.email || 'Unknown Customer',
+                    productName: row.products?.name || 'Unknown Product',
+                    productThumb: row.products?.image_url || '',
+                    duration: row.selected_duration || '-',
+                    delivery: row.selected_delivery || '-',
+                    price: Number(row.total_price || 0),
+                    brief: step1.brand_brief || '',
+                    mediaUrl: step1.media_url || '',
+                    buyerGuidanceClauses: step3.buyer_guidance_clauses || [],
+                    sampleShipping: {
+                        enabled: !!step2.sample_shipping_enabled,
+                        resiNumber: step2.sample_shipping_resi || null,
+                        proofImage: step2.sample_shipping_proof || null,
+                        shippingStatus: step2.sample_shipping_status || (step2.sample_shipping_resi ? 'shipped' : 'pending'),
+                        ownerAcceptedAt: step2.sample_owner_accepted_at || null,
+                        ownerAcceptImage: step2.sample_owner_accept_image || null,
+                        ownerAcceptNotes: step2.sample_owner_accept_notes || null
+                    },
+                    sampleReturn: {
+                        enabled: !!step2.sample_return_enabled,
+                        returnAddress: step2.return_address || null,
+                        returnStatus: step2.sample_return_status || 'pending',
+                        returnResiNumber: step2.return_resi_number || null,
+                        returnProofImage: step2.return_proof_image || null,
+                        returnShippedAt: step2.return_shipped_at || null
+                    },
+                    preUrl: row.pre_url_link || null,
+                    preRevisiUrl: row.pre_revisi_link || null,
+                    finalUrl: row.final_url_link || null,
+                    rating: Number(review?.rating || 0),
+                    ratingComment: review?.comment || '',
+                    ratingAuto: !!review?.is_auto_rated
+                };
+                const statusInfo = statusMap[row.order_status] || { label: row.order_status || 'Unknown', color: 'gray' };
+                mapped.status = row.order_status;
+                mapped.statusLabel = statusInfo.label;
+                mapped.statusColor = statusInfo.color;
+                return mapped;
+            }
+
+            async function loadOrdersFromDb() {
+                const { data, error } = await window.supabaseClient
+                    .from('orders')
+                    .select('*, users(full_name,email,phone_number,address,created_at), products(name,image_url), review:order_reviews(rating,comment,is_auto_rated,created_at)')
+                    .not('order_status', 'in', '(draft,draft_payment)')
+                    .order('created_at', { ascending: false });
+                if (error) throw error;
+                ownerOrders = (data || []).map(mapOrderRow);
+            }
+
+            async function patchOrderRow(orderId, updates) {
+                const { data, error } = await window.supabaseClient
+                    .from('orders')
+                    .update(updates)
+                    .eq('id', orderId)
+                    .select('*, users(full_name,email,phone_number,address,created_at), products(name,image_url), review:order_reviews(rating,comment,is_auto_rated,created_at)')
+                    .single();
+                if (error) throw error;
+                const mapped = mapOrderRow(data);
+                const idx = ownerOrders.findIndex(x => x.id === orderId);
+                if (idx !== -1) ownerOrders[idx] = mapped;
+                else ownerOrders.unshift(mapped);
+                return mapped;
+            }
+
+            async function loadCategoriesFromDb() {
+                const { data, error } = await window.supabaseClient
+                    .from('categories')
+                    .select('id,name,description,is_active,created_at')
+                    .order('created_at', { ascending: true });
+                if (error) throw error;
+                localCats = data || [];
+            }
+
+            async function loadProductsFromDb() {
+                const { data, error } = await window.supabaseClient
+                    .from('products')
+                    .select('id,name,description,base_price,is_top_recommended,image_url,preview_video_url,durasi_options,delivery_options,category_id,categories(name),created_at')
+                    .order('created_at', { ascending: false });
+                if (error) throw error;
+                localProducts = data || [];
+            }
+
+            async function loadCustomersFromDb() {
+                const { data, error } = await window.supabaseClient
+                    .from('users')
+                    .select('id,full_name,email,phone_number,address,role,created_at')
+                    .eq('role', 'customer')
+                    .order('created_at', { ascending: false });
+                if (error) throw error;
+                customerRows = data || [];
+            }
+
+            async function loadTeamMembersFromDb() {
+                const permissionMap = await loadRolePermissionMap();
+                const { data, error } = await window.supabaseClient
+                    .from('users')
+                    .select('id,full_name,email,role,created_at')
+                    .in('role', ['owner', 'super_admin', 'agency', 'admin', 'editor', 'viewer'])
+                    .order('created_at', { ascending: true });
+                if (error) throw error;
+                teamMembersCache = (data || []).map(m => ({
+                    id: m.id,
+                    name: m.full_name || m.email || 'Unknown',
+                    email: m.email,
+                    role: m.role || 'viewer',
+                    isActive: true,
+                    createdAt: m.created_at,
+                    permissions: permissionMap[m.id] || {}
+                }));
+            }
+
+            async function loadRolePermissionMap() {
+                const map = {};
+                const { data, error } = await window.supabaseClient
+                    .from('landing_page_config')
+                    .select('key_name,value_text')
+                    .eq('section', 'role_permissions');
+                if (error) throw error;
+                (data || []).forEach(row => {
+                    try {
+                        map[row.key_name] = JSON.parse(row.value_text || '{}');
+                    } catch (e) {
+                        map[row.key_name] = {};
+                    }
+                });
+                return map;
+            }
+
+            async function saveRolePermission(memberId, permissions) {
+                const payload = {
+                    section: 'role_permissions',
+                    key_name: memberId,
+                    value_text: JSON.stringify(permissions || {}),
+                    updated_at: new Date().toISOString(),
+                    is_active: true
+                };
+                const { error } = await window.supabaseClient
+                    .from('landing_page_config')
+                    .upsert(payload, { onConflict: 'section,key_name' });
+                if (error) throw error;
+            }
+
+            async function bootDashboardData() {
+                await Promise.all([
+                    loadOrdersFromDb(),
+                    loadCategoriesFromDb(),
+                    loadProductsFromDb(),
+                    loadCustomersFromDb(),
+                    loadTeamMembersFromDb()
+                ]);
+                const serviceConfig = await loadLandingConfig('service_prices', null);
+                if (serviceConfig && typeof serviceConfig === 'object') {
+                    sysConf = { ...sysConf, ...serviceConfig };
+                }
+                contentConfigCache = await loadLandingConfig('content_management', getDefaultContentConfig());
+            }
+
+            // Navigation array
+            const tabs = ['analytics', 'monitoring', 'category', 'product', 'customer', 'history', 'content', 'service', 'guidance', 'payment', 'testimony', 'roles'];
+
+            async function switchTab(tabId) {
+                try {
+                    localStorage.setItem(OWNER_ACTIVE_TAB_KEY, tabId);
+                } catch (e) {
+                    console.warn('Failed to persist active tab', e);
+                }
+                tabs.forEach(t => {
+                    const sec = document.getElementById(t + '-section');
+                    const btn = document.getElementById('nav-' + t);
+                    if (sec) {
+                        sec.classList.toggle('hidden', t !== tabId);
+                        sec.classList.toggle('block', t === tabId);
+                    }
+                    if (btn) {
+                        btn.className = (t === tabId)
+                            ? 'menu-item active flex items-center gap-3 w-full p-3 rounded-lg font-bold uppercase tracking-wider transition-colors text-left'
+                            : 'menu-item flex items-center gap-3 w-full p-3 rounded-lg text-gray-400 hover:bg-white/5 font-bold uppercase tracking-wider transition-colors text-left';
+                    }
+                });
+
+                // Auto-close sidebar on mobile
+                if (window.innerWidth < 1024) {
+                    toggleSidebar(false);
+                }
+
+                if (tabId === 'analytics') renderAnalytics();
+                if (tabId === 'monitoring') renderOrdersTable();
+                if (tabId === 'service') renderSysConf();
+                if (tabId === 'category') renderCategories();
+                if (tabId === 'product') { popCategorySelect(); renderProductTable(); }
+                if (tabId === 'customer') renderCustomers();
+                if (tabId === 'history') renderHistory();
+                if (tabId === 'content') await renderContentConfig();
+                if (tabId === 'guidance') await renderGuidanceConfig();
+                if (tabId === 'payment') await renderPaymentConfig();
+                if (tabId === 'testimony') await renderTestimonyManager();
+                if (tabId === 'roles') renderTeamTable();
+            }
+
+            /* ---------------------------------------------------
+               MOCK DB HELPERS
+            --------------------------------------------------- */
+            function getOrders() { return ownerOrders; }
+            function getOrderById(id) { return ownerOrders.find(x => x.id === id); }
+
+            // --- CUSTOM ALERT MODAL ---
+            function showAlert(title, message, type = 'success') {
+                const modal = document.getElementById('alert-modal');
+                const iconWrap = document.getElementById('alert-icon');
+                const icon = iconWrap.querySelector('i');
+                const titleEl = document.getElementById('alert-title');
+                const msgEl = document.getElementById('alert-message');
+                titleEl.innerText = title; msgEl.innerText = message;
+                if (type === 'success') {
+                    iconWrap.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 bg-green-500/20";
+                    icon.className = "ph-bold ph-check text-green-500 text-3xl";
+                } else if (type === 'warning') {
+                    iconWrap.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 bg-yellow-500/20";
+                    icon.className = "ph-bold ph-warning text-yellow-500 text-3xl";
+                } else if (type === 'error') {
+                    iconWrap.className = "w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 bg-red-500/20";
+                    icon.className = "ph-bold ph-x text-red-500 text-3xl";
+                }
+                modal.classList.remove('hidden'); modal.classList.add('flex');
+            }
+            function closeAlert() {
+                document.getElementById('alert-modal').classList.add('hidden');
+                document.getElementById('alert-modal').classList.remove('flex');
+            }
+
+            /* ---------------------------------------------------
+               1. MONITORING ORDERS
+            --------------------------------------------------- */
+            function renderOrdersTable() {
+                const tbody = document.getElementById('owner-orders-table');
+                const orders = getOrders().filter(o => {
+                    if (o.status === 'rejected') return false;
+                    if (o.status === 'completed') {
+                        return !!(o.sampleReturn && o.sampleReturn.enabled && o.sampleReturn.returnStatus === 'pending');
+                    }
+                    return true;
+                });
+
+                if (orders.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="4" class="p-8 text-center text-gray-500 border-b border-white/5">No active orders found.</td></tr>`;
+                    return;
+                }
+
+                tbody.innerHTML = orders.reverse().map(o => {
+                    let actHTML = '';
+                    let statusBadge = '';
+
+                    // Color mapping
+                    const c = o.statusColor || 'gray';
+                    statusBadge = `<span class="bg-${c}-500/20 text-${c}-500 px-2 py-1 rounded text-[10px] font-bold uppercase tracking-widest border border-${c}-500/50 block w-max mt-2">${o.statusLabel}</span>`;
+
+                    if (o.status === 'pending_payment' || o.status === 'waiting_confirmation') {
+                        actHTML = `
+                    <div class="flex gap-2">
+                        <button onclick="confirmPayment('${o.id}')" class="flex-1 px-4 py-2 border border-green-500 text-green-500 hover:bg-green-900/30 rounded text-xs font-bold uppercase">Approve Pay</button>
+                        <button onclick="rejectOrder('${o.id}')" class="px-3 py-2 border border-red-500 text-red-500 hover:bg-red-900/30 rounded text-xs font-bold uppercase"><i class="ph-bold ph-x"></i></button>
+                    </div>`;
+                    } else if (o.status === 'process') {
+                        // Check if sample shipping is enabled and not yet received
+                        if (o.sampleShipping && o.sampleShipping.enabled && o.sampleShipping.shippingStatus !== 'received') {
+                            const ss = o.sampleShipping;
+                            if (ss.shippingStatus === 'shipped') {
+                                actHTML = `<button onclick="openSampleAcceptModal('${o.id}')" class="px-4 py-2 bg-yellow-600 hover:bg-yellow-500 text-white rounded text-[10px] tracking-widest font-bold uppercase shadow-lg shadow-yellow-600/30 w-full mb-2">Accept Product</button>`;
+                            } else {
+                                actHTML = `<button disabled class="px-4 py-2 border border-yellow-500/30 text-yellow-500/50 rounded text-[10px] tracking-widest font-bold uppercase w-full mb-2 cursor-not-allowed">Wait Sample</button>`;
+                            }
+                        }
+                        actHTML += `<button onclick="openUpdateModal('${o.id}')" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded text-[10px] tracking-widest font-bold uppercase shadow-lg shadow-blue-600/30 w-full">+ Send Draft URL</button>`;
+                    } else if (o.status === 'request_revision') {
+                        actHTML = `<button onclick="openUpdateModal('${o.id}')" class="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded text-[10px] tracking-widest font-bold uppercase shadow-lg shadow-red-600/30 w-full">Send Revisi URL</button>`;
+                    } else if (o.status === 'need_action' || o.status === 'need_action_revisi') {
+                        actHTML = `<span class="bg-black text-gray-500 px-3 py-2 rounded text-[10px] font-bold uppercase tracking-widest border border-white/10 block text-center w-full">Waiting Client Resp</span>`;
+                    } else if (o.status === 'accepted') {
+                        actHTML = `<button onclick="openUpdateModal('${o.id}')" class="px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded text-[10px] tracking-widest font-bold uppercase shadow-lg shadow-green-600/30 w-full animate-pulse">Push FINAL Render</button>`;
+                    }
+
+                    // Add Return Action if completed and return requested
+                    if (o.status === 'completed' && o.sampleReturn && o.sampleReturn.enabled && o.sampleReturn.returnStatus === 'pending') {
+                        actHTML = `<button onclick="openReturnShipmentModal('${o.id}')" class="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded text-[10px] tracking-widest font-bold uppercase shadow-lg shadow-purple-600/30 w-full">Send Return Item</button>`;
+                    }
+
+                    return `
+                <tr class="border-b border-white/10 hover:bg-white/5 transition-colors">
+                    <td class="p-4 align-top w-1/4">
+                        <p class="font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                            ${o.customer} 
+                            <i onclick="openDetailModal('${o.id}')" class="ph-bold ph-info text-purple-500 cursor-pointer hover:text-purple-400 text-lg"></i>
+                        </p>
+                        <span class="font-mono text-gray-500 text-[11px] block mt-1">${o.id}</span>
+                    </td>
+                    <td class="p-4 align-top w-1/3">
+                        <p class="font-bold text-purple-400 text-xs uppercase tracking-widest mb-2">${o.productName}</p>
+                        <div class="flex flex-wrap gap-1">
+                            <span class="text-[10px] border border-white/20 rounded px-1.5 py-0.5 bg-black text-gray-300">${o.duration}</span>
+                            <span class="text-[10px] border border-white/20 rounded px-1.5 py-0.5 bg-black text-gray-300">Del: ${o.delivery}</span>
+                        </div>
+                    </td>
+                    <td class="p-4 align-top w-1/4">
+                        <p class="text-xs font-mono font-bold text-white mb-1">Rp ${o.price.toLocaleString()}</p>
+                        ${statusBadge}
+                    </td>
+                    <td class="p-4 align-top w-[200px]">
+                        ${actHTML}
+                    </td>
+                </tr>
+                `;
+                }).join('');
+            }
+
+            // Action Handlers
+            async function confirmPayment(id) {
+                try {
+                    await patchOrderRow(id, { order_status: 'process', updated_at: new Date().toISOString() });
+                    renderOrdersTable();
+                    showAlert('Payment Verified', 'Order status is now Processing.', 'success');
+                } catch (e) {
+                    console.error('confirmPayment error', e);
+                    showAlert('Error', 'Failed to update payment status.', 'error');
+                }
+            }
+            async function rejectOrder(id) {
+                if (confirm('Cancel this order entirely?')) {
+                    try {
+                        await patchOrderRow(id, { order_status: 'rejected', updated_at: new Date().toISOString() });
+                        renderOrdersTable();
+                        showAlert('Order Rejected', 'Order has been cancelled.', 'error');
+                    } catch (e) {
+                        console.error('rejectOrder error', e);
+                        showAlert('Error', 'Failed to reject order.', 'error');
+                    }
+                }
+            }
+
+            let curUpdateId = null;
+            function openUpdateModal(id) {
+                curUpdateId = id; let o = getOrderById(id);
+                document.getElementById('modal-order-id').innerText = `Order ID: ${id} | Customer: ${o.customer}`;
+                const f = document.getElementById('update-modal-form');
+                const revisionNote = escapeHtml((o.revision_brief || '').trim());
+
+                // Logika Strict Workflow Render URL
+                if (o.status === "process") {
+                    f.innerHTML = `
+                <div class="space-y-2 p-4 border border-white/10 rounded-xl bg-white/5">
+                    <label class="text-xs font-bold uppercase text-white">1. Input Pre-URL Link (Draft)</label>
+                    <p class="text-[10px] text-blue-400 mb-2 uppercase tracking-widest">Terkirim ke user untuk di-review (Accept/Revisi).</p>
+                    <input type="url" id="inp-url" class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm" placeholder="URL G-Drive / Output..." value="${o.preUrl || ''}">
+                </div>
+                <div class="p-4 rounded-xl bg-black border border-white/5 opacity-40">
+                    <label class="text-xs font-bold uppercase text-gray-600 block mb-2"><i class="ph-bold ph-lock"></i> Final URL Locked</label>
+                    <p class="text-[10px] text-gray-600 uppercase">Wait for User Accept</p>
+                </div>
+                `;
+                } else if (o.status === "request_revision") {
+                    f.innerHTML = `
+                <div class="p-4 rounded-xl bg-red-900/10 border-l-4 border-red-500 mb-4">
+                    <span class="text-[10px] font-bold uppercase text-red-500 tracking-widest block mb-1">Catatan Revisi User:</span>
+                    <p class="text-sm text-gray-300 italic">${revisionNote ? `"${revisionNote}"` : 'Belum ada catatan revisi dari customer.'}</p>
+                </div>
+                <div class="space-y-2 bg-red-900/10 p-4 rounded-xl border border-red-500/30">
+                    <label class="text-xs font-bold uppercase text-white tracking-widest">Input Pre-Revisi Link</label>
+                    <input type="url" id="inp-url" class="w-full bg-black border border-red-500/50 rounded-lg p-3 text-white focus:outline-none focus:border-red-500 text-sm" placeholder="URL Draft Revisi..." value="${o.preRevisiUrl || ''}">
+                </div>
+                `;
+                } else if (o.status === "accepted") {
+                    f.innerHTML = `
+                <div class="space-y-2 p-4 border border-green-500/30 rounded-xl bg-green-900/10 mb-4">
+                    <label class="text-xs font-bold uppercase text-white tracking-widest"><i class="ph-bold ph-check-circle text-green-500 mr-1"></i> User Accepted Project!</label>
+                    <p class="text-[10px] text-green-400 mb-2 uppercase">Selamat! Silakan kirim file High-Res Final Render.</p>
+                </div>
+                <div class="space-y-2 p-4 border border-purple-500/50 rounded-xl bg-black">
+                    <label class="text-xs font-bold uppercase text-white tracking-widest">Input Final URL Link (Deliverable)</label>
+                    <input type="url" id="inp-url" class="w-full bg-black border border-purple-500/50 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm" placeholder="URL Final HI-RES Render...">
+                </div>
+                `;
+                }
+
+                document.getElementById('update-link-modal').classList.remove('hidden');
+                document.getElementById('update-link-modal').classList.add('flex');
+            }
+            function closeUpdateModal() {
+                document.getElementById('update-link-modal').classList.add('hidden');
+                document.getElementById('update-link-modal').classList.remove('flex');
+            }
+
+            async function saveURLs() {
+                const currentOrder = getOrderById(curUpdateId);
+                const val = document.getElementById('inp-url').value;
+                if (!val) { showAlert('Input Required', 'URL link is mandatory.', 'warning'); return; }
+
+                if (!currentOrder) return;
+                try {
+                    const now = new Date().toISOString();
+                    if (currentOrder.status === "process") {
+                        await patchOrderRow(curUpdateId, { pre_url_link: val, order_status: 'need_action', updated_at: now });
+                    } else if (currentOrder.status === "request_revision") {
+                        await patchOrderRow(curUpdateId, { pre_revisi_link: val, order_status: 'need_action_revisi', updated_at: now });
+                    } else if (currentOrder.status === "accepted") {
+                        await patchOrderRow(curUpdateId, { final_url_link: val, order_status: 'completed', updated_at: now });
+                    }
+                    closeUpdateModal();
+                    renderOrdersTable();
+                    showAlert('Content Pushed', 'Link has been sent to client.', 'success');
+                } catch (e) {
+                    console.error('saveURLs error', e);
+                    showAlert('Error', 'Failed to save URL update.', 'error');
+                }
+            }
+
+            // Details Modal
+            function openDetailModal(id) {
+                let o = getOrderById(id);
+                document.getElementById('mdl-order-id').innerText = o.id;
+                document.getElementById('mdl-cust').innerText = o.customer;
+                document.getElementById('mdl-prod').innerText = o.productName;
+                document.getElementById('mdl-dur').innerText = o.duration;
+                document.getElementById('mdl-del').innerText = o.delivery;
+                document.getElementById('mdl-brief').innerText = o.brief || "No brief attached.";
+                document.getElementById('mdl-ref').href = o.mediaUrl || "#";
+                document.getElementById('mdl-ref').innerText = o.mediaUrl ? o.mediaUrl : "No link provided.";
+                document.getElementById('mdl-price').innerText = `IDR ${o.price.toLocaleString()}`;
+
+                // Sample Shipping
+                const sS = document.getElementById('mdl-sample-shipping');
+                if (o.sampleShipping && o.sampleShipping.enabled) {
+                    const ss = o.sampleShipping;
+                    sS.innerHTML = `
+                    <h3 class="text-xs uppercase font-bold text-yellow-500 tracking-widest mb-3"><i class="ph-bold ph-package mr-1"></i> Sample Shipping Information</h3>
+                    <div class="grid grid-cols-2 gap-4 text-xs">
+                        <div>
+                            <p class="text-gray-500 uppercase font-bold tracking-tighter mb-1">Status</p>
+                            <p class="text-white font-bold uppercase">${ss.shippingStatus}</p>
+                        </div>
+                        <div>
+                            <p class="text-gray-500 uppercase font-bold tracking-tighter mb-1">Resi Number</p>
+                            <p class="text-white font-mono">${ss.resiNumber || '-'}</p>
+                        </div>
+                        ${ss.proofImage ? `<div class="col-span-2">
+                            <p class="text-gray-500 uppercase font-bold tracking-tighter mb-1">Customer Proof</p>
+                            <img src="${ss.proofImage}" class="w-full h-32 object-cover rounded-lg border border-white/10">
+                        </div>` : ''}
+                        ${ss.ownerAcceptedAt ? `<div class="col-span-2 p-3 bg-green-500/10 border border-green-500/30 rounded-lg">
+                            <p class="text-green-500 uppercase font-bold tracking-tighter mb-1">Owner Confirmation</p>
+                            <p class="text-white text-xs mb-2">Diterima pada ${new Date(ss.ownerAcceptedAt).toLocaleString('id-ID')}</p>
+                            ${ss.ownerAcceptNotes ? `<p class="text-gray-400 italic mb-2">"${ss.ownerAcceptNotes}"</p>` : ''}
+                            ${ss.ownerAcceptImage ? `<img src="${ss.ownerAcceptImage}" class="w-24 h-24 object-cover rounded border border-white/10">` : ''}
+                        </div>` : ''}
+                    </div>
+                `;
+                    sS.classList.remove('hidden');
+                } else {
+                    sS.classList.add('hidden');
+                }
+
+                // Sample Return
+                const sR = document.getElementById('mdl-sample-return');
+                if (o.sampleReturn && o.sampleReturn.enabled) {
+                    const sr = o.sampleReturn;
+                    sR.innerHTML = `
+                    <h3 class="text-xs uppercase font-bold text-blue-400 tracking-widest mb-3"><i class="ph-bold ph-arrow-counter-clockwise mr-1"></i> Return Information</h3>
+                    <div class="space-y-3 text-xs text-white">
+                        <div>
+                            <p class="text-gray-500 uppercase font-bold tracking-tighter mb-1">Return Address</p>
+                            <p class="bg-black p-2 rounded border border-white/10">${sr.returnAddress || '-'}</p>
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <p class="text-gray-500 uppercase font-bold tracking-tighter mb-1">Return Status</p>
+                                <p class="font-bold uppercase">${sr.returnStatus}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-500 uppercase font-bold tracking-tighter mb-1">Return Resi</p>
+                                <p class="font-mono">${sr.returnResiNumber || '-'}</p>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                    sR.classList.remove('hidden');
+                } else {
+                    sR.classList.add('hidden');
+                }
+
+                // Buyer Clauses
+                const sC = document.getElementById('mdl-clauses');
+                if (o.buyerGuidanceClauses && o.buyerGuidanceClauses.length > 0) {
+                    const clauses = o.buyerGuidanceClauses.map(c => `
+                    <div class="flex items-start gap-2 opacity-80">
+                        <i class="ph-bold ph-check-circle text-green-500 mt-0.5"></i>
+                        <div class="text-[10px]">
+                            <p class="text-white font-bold">${c.text}</p>
+                            <p class="text-gray-500 font-mono">Confirmed: ${new Date(c.confirmedAt).toLocaleString('id-ID')}</p>
+                        </div>
+                    </div>
+                `).join('');
+                    sC.innerHTML = `
+                    <div class="flex justify-between items-center mb-2">
+                        <h3 class="text-xs uppercase font-bold text-gray-400 tracking-widest">Buyer Confirmation Clauses</h3>
+                        <button onclick="viewBuyerClauses('${o.id}')" class="text-[10px] text-purple-400 underline uppercase font-bold">Full View</button>
+                    </div>
+                    <div class="space-y-2">${clauses}</div>
+                `;
+                    sC.classList.remove('hidden');
+                } else {
+                    sC.classList.add('hidden');
+                }
+
+                // Rating
+                const sRt = document.getElementById('mdl-rating');
+                if (o.rating && o.rating > 0) {
+                    sRt.innerHTML = `
+                    <h3 class="text-xs uppercase font-bold text-yellow-500 tracking-widest mb-2"><i class="ph-fill ph-star mr-1"></i> Customer Feedback</h3>
+                    <div class="bg-yellow-500/5 border border-yellow-500/20 p-4 rounded-xl">
+                        <div class="flex gap-1 mb-2">
+                            ${Array(o.rating).fill('<i class="ph-fill ph-star text-yellow-500 text-xs"></i>').join('')}
+                            ${Array(5 - o.rating).fill('<i class="ph ph-star text-gray-600 text-xs"></i>').join('')}
+                        </div>
+                        <p class="text-sm text-gray-300 italic mb-1">"${o.ratingComment}"</p>
+                        <p class="text-[10px] text-gray-500 font-mono uppercase">${new Date(o.ratedAt).toLocaleString('id-ID')}</p>
+                    </div>
+                `;
+                    sRt.classList.remove('hidden');
+                } else {
+                    sRt.classList.add('hidden');
+                }
+
+                document.getElementById('detail-modal').classList.remove('hidden');
+                document.getElementById('detail-modal').classList.add('flex');
+            }
+            function closeDetailModal() {
+                document.getElementById('detail-modal').classList.add('hidden');
+                document.getElementById('detail-modal').classList.remove('flex');
+            }
+
+            /* ---------------------------------------------------
+               CREATE CATEGORY SYSTEM
+            --------------------------------------------------- */
+            function saveCategory(e) {
+                e.preventDefault();
+                (async () => {
+                    try {
+                        const val = document.getElementById('cat-name').value.trim();
+                        if (!val) return;
+                        const { error } = await window.supabaseClient
+                            .from('categories')
+                            .insert([{ name: val, is_active: true }]);
+                        if (error) throw error;
+                        document.getElementById('cat-name').value = '';
+                        await loadCategoriesFromDb();
+                        renderCategories();
+                        popCategorySelect();
+                        showAlert('Success', 'Category saved to Supabase.', 'success');
+                    } catch (err) {
+                        console.error('saveCategory error', err);
+                        showAlert('Error', 'Failed to save category.', 'error');
+                    }
+                })();
+            }
+            function renderCategories() {
+                const t = document.getElementById('category-table');
+                t.innerHTML = localCats.map(c => `
+                <tr class="border-b border-white/5 hover:bg-white/5">
+                    <td class="p-4 font-mono text-gray-500 text-xs">${c.id}</td>
+                    <td class="p-4 font-bold uppercase tracking-wider">${c.name}</td>
+                    <td class="p-4 text-center"><button onclick="deleteCat('${c.id}')" class="text-red-500 hover:text-red-400"><i class="ph-bold ph-trash"></i></button></td>
+                </tr>
+            `).join('');
+            }
+            function deleteCat(id) {
+                (async () => {
+                    try {
+                        const { error } = await window.supabaseClient.from('categories').delete().eq('id', id);
+                        if (error) throw error;
+                        await loadCategoriesFromDb();
+                        renderCategories();
+                        popCategorySelect();
+                    } catch (err) {
+                        console.error('deleteCat error', err);
+                        showAlert('Error', 'Failed to delete category.', 'error');
+                    }
+                })();
+            }
+
+            /* ---------------------------------------------------
+               CREATE PRODUCT SYSTEM
+            --------------------------------------------------- */
+            function getProds() {
+                return localProducts.map(p => ({
+                    id: p.id,
+                    cat: p.categories?.name || '-',
+                    category_id: p.category_id,
+                    name: p.name,
+                    desc: p.description || '',
+                    price: Number(p.base_price || 0),
+                    img: p.image_url || '',
+                    video: p.preview_video_url || '',
+                    tag: p.is_top_recommended ? 'Top Recommended' : '',
+                    durasiOptions: Object.keys(p.durasi_options || {}).filter(k => p.durasi_options[k]),
+                    deliveryOptions: Object.keys(p.delivery_options || {}).filter(k => p.delivery_options[k]),
+                    raw: p
+                }));
+            }
+            function popCategorySelect() {
+                const s = document.getElementById('prod-cat');
+                s.innerHTML = localCats.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+            }
+            function renderProductTable() {
+                const tbody = document.getElementById('product-table-body');
+                const prods = getProds();
+                if (prods.length === 0) { tbody.innerHTML = `<tr><td colspan="4" class="p-4 text-center text-gray-500">No products found.</td></tr>`; return; }
+
+                tbody.innerHTML = prods.reverse().map(p => `
+                <tr class="border-b border-white/5 hover:bg-white/5 transition-colors">
+                    <td class="p-4 flex flex-col items-start gap-1">
+                        <span class="font-bold uppercase text-white tracking-widest text-xs">${p.name}</span>
+                        <span class="text-[10px] text-gray-500 font-mono">ID: ${p.id} | Cat: ${p.cat}</span>
+                        ${p.tag ? `<span class="bg-yellow-500/20 text-yellow-500 border border-yellow-500 px-1 py-[2px] rounded text-[8px] uppercase font-bold mt-1">${p.tag}</span>` : ''}
+                    </td>
+                    <td class="p-4"><img src="${p.img}" alt="Thumb" class="w-12 h-12 object-cover rounded shadow border border-white/10"></td>
+                    <td class="p-4 align-top w-1/3">
+                        <p class="font-bold text-purple-400 text-xs uppercase mb-1 font-mono">Rp ${p.price.toLocaleString()}</p>
+                        <p class="text-[10px] text-gray-400">Dur: ${p.durasiOptions.join(', ')}</p>
+                        <p class="text-[10px] text-gray-400">Del: ${p.deliveryOptions.join(', ')}</p>
+                    </td>
+                    <td class="p-4 align-top text-center w-32">
+                        <button onclick="editProduct('${p.id}')" class="px-3 py-1 bg-white/10 hover:bg-white/20 text-white rounded text-[10px] font-bold uppercase transition-colors mb-2 w-full">Edit</button>
+                        <button onclick="deleteProduct('${p.id}')" class="px-3 py-1 border border-red-500/50 text-red-500 hover:bg-red-900/40 rounded text-[10px] font-bold uppercase transition-colors w-full">Delete</button>
+                    </td>
+                </tr>
+            `).join('');
+            }
+            function cancelEditProduct() {
+                document.getElementById('form-product').reset();
+                document.getElementById('prod-edit-id').value = '';
+                document.getElementById('btn-cancel-prod').classList.add('hidden');
+            }
+            function editProduct(id) {
+                const prods = getProds();
+                const p = prods.find(x => x.id === id);
+                if (!p) return;
+                document.getElementById('prod-edit-id').value = p.id;
+                document.getElementById('prod-name').value = p.name;
+                document.getElementById('prod-cat').value = p.category_id || '';
+                document.getElementById('prod-price').value = p.price;
+                document.getElementById('prod-img').value = p.img || '';
+                document.getElementById('prod-video').value = p.video || '';
+                document.getElementById('prod-top').checked = p.tag === 'Top Recommended';
+                document.getElementById('btn-cancel-prod').classList.remove('hidden');
+                window.scrollTo(0, 0);
+            }
+            function deleteProduct(id) {
+                if (!confirm("Are you sure you want to delete this product?")) return;
+                (async () => {
+                    try {
+                        const { error } = await window.supabaseClient.from('products').delete().eq('id', id);
+                        if (error) throw error;
+                        await loadProductsFromDb();
+                        renderProductTable();
+                        showAlert('Deleted', 'Product deleted.', 'success');
+                    } catch (err) {
+                        console.error('deleteProduct error', err);
+                        showAlert('Error', 'Failed to delete product.', 'error');
+                    }
+                })();
+            }
+            function saveProduct(e) {
+                e.preventDefault();
+                (async () => {
+                    try {
+                        const eId = document.getElementById('prod-edit-id').value;
+                        let durasiChecks = Array.from(document.querySelectorAll('input[name="durasi"]:checked')).map(cb => cb.value);
+                        const durCst = document.getElementById('prod-durasi-custom').value.trim();
+                        if (durCst) durasiChecks.push(durCst);
+
+                        let delChecks = Array.from(document.querySelectorAll('input[name="delivery"]:checked')).map(cb => cb.value);
+                        const durasiOptions = {};
+                        durasiChecks.forEach(k => { durasiOptions[k] = true; });
+                        const deliveryOptions = {};
+                        delChecks.forEach(k => { deliveryOptions[k] = true; });
+
+                        const payload = {
+                            category_id: document.getElementById('prod-cat').value || null,
+                            name: document.getElementById('prod-name').value,
+                            description: 'Managed from owner dashboard.',
+                            base_price: parseInt(document.getElementById('prod-price').value, 10) || 0,
+                            image_url: document.getElementById('prod-img').value || 'https://images.unsplash.com/photo-1621619856624-42fd193a0661?w=500&q=80',
+                            preview_video_url: document.getElementById('prod-video').value || null,
+                            is_top_recommended: document.getElementById('prod-top').checked,
+                            durasi_options: durasiOptions,
+                            delivery_options: deliveryOptions
+                        };
+
+                        let error = null;
+                        if (eId) {
+                            ({ error } = await window.supabaseClient.from('products').update(payload).eq('id', eId));
+                        } else {
+                            payload.is_active = true;
+                            ({ error } = await window.supabaseClient.from('products').insert([payload]));
+                        }
+                        if (error) throw error;
+                        await loadProductsFromDb();
+                        cancelEditProduct();
+                        renderProductTable();
+                        showAlert('Saved', 'Product saved to Supabase.', 'success');
+                    } catch (err) {
+                        console.error('saveProduct error', err);
+                        showAlert('Error', 'Failed to save product.', 'error');
+                    }
+                })();
+            }
+
+            /* ---------------------------------------------------
+               ANALYTICS & CHART SYSTEM
+            --------------------------------------------------- */
+            let salesChartIns = null;
+            const analyticsState = {
+                preset: 'last_30_days',
+                dateFrom: null,
+                dateTo: null
+            };
+
+            function startOfDay(d) {
+                const x = new Date(d);
+                x.setHours(0, 0, 0, 0);
+                return x;
+            }
+
+            function endOfDay(d) {
+                const x = new Date(d);
+                x.setHours(23, 59, 59, 999);
+                return x;
+            }
+
+            function formatDateInputValue(d) {
+                const x = new Date(d);
+                const y = x.getFullYear();
+                const m = String(x.getMonth() + 1).padStart(2, '0');
+                const day = String(x.getDate()).padStart(2, '0');
+                return `${y}-${m}-${day}`;
+            }
+
+            function getPresetDateRange(preset) {
+                const now = new Date();
+                const todayStart = startOfDay(now);
+                const todayEnd = endOfDay(now);
+                if (preset === 'today') return { from: todayStart, to: todayEnd };
+                if (preset === 'yesterday') {
+                    const y = new Date(todayStart);
+                    y.setDate(y.getDate() - 1);
+                    return { from: startOfDay(y), to: endOfDay(y) };
+                }
+                if (preset === 'last_7_days') {
+                    const from = new Date(todayStart);
+                    from.setDate(from.getDate() - 6);
+                    return { from, to: todayEnd };
+                }
+                const from = new Date(todayStart);
+                from.setDate(from.getDate() - 29);
+                return { from, to: todayEnd };
+            }
+
+            function setAnalyticsPresetButtonState(activePreset) {
+                ['today', 'yesterday', 'last_7_days', 'last_30_days'].forEach((preset) => {
+                    const id = `anl-btn-${preset.replace(/_/g, '')}`;
+                    const btn = document.getElementById(id);
+                    if (!btn) return;
+                    const active = activePreset === preset;
+                    btn.className = active
+                        ? 'px-3 py-1.5 md:px-4 md:py-2 border border-purple-500 text-purple-400 rounded-lg text-[10px] md:text-xs font-bold uppercase hover:bg-purple-900/30'
+                        : 'px-3 py-1.5 md:px-4 md:py-2 border border-white/20 text-gray-400 rounded-lg text-[10px] md:text-xs font-bold uppercase hover:bg-white/10';
+                });
+            }
+
+            function getAnalyticsFilteredOrders() {
+                const includedStatuses = ['completed', 'accepted', 'process', 'need_action', 'need_action_revisi', 'waiting_confirmation', 'pending_payment', 'request_revision'];
+                let orders = getOrders().filter(o => includedStatuses.includes(o.status));
+
+                let from = null;
+                let to = null;
+                if (analyticsState.preset === 'custom' && analyticsState.dateFrom && analyticsState.dateTo) {
+                    from = startOfDay(analyticsState.dateFrom);
+                    to = endOfDay(analyticsState.dateTo);
+                } else {
+                    const range = getPresetDateRange(analyticsState.preset || 'last_30_days');
+                    from = range.from;
+                    to = range.to;
+                }
+
+                return orders.filter((o) => {
+                    const ts = o.created_at || o.updated_at || null;
+                    if (!ts) return false;
+                    const dt = new Date(ts);
+                    return dt >= from && dt <= to;
+                });
+            }
+
+            function buildRevenueSeries(orders) {
+                const sumByDay = {};
+                orders.forEach((o) => {
+                    const ts = o.created_at || o.updated_at;
+                    if (!ts) return;
+                    const d = new Date(ts);
+                    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    sumByDay[key] = (sumByDay[key] || 0) + Number(o.price || 0);
+                });
+                const keys = Object.keys(sumByDay).sort();
+                const labels = keys.map((k) => {
+                    const d = new Date(`${k}T00:00:00`);
+                    return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+                });
+                const values = keys.map((k) => sumByDay[k]);
+                if (labels.length === 0) return { labels: ['No Data'], values: [0] };
+                return { labels, values };
+            }
+
+            function applyAnalyticsPreset(preset) {
+                analyticsState.preset = preset;
+                analyticsState.dateFrom = null;
+                analyticsState.dateTo = null;
+                const { from, to } = getPresetDateRange(preset);
+                const fromInput = document.getElementById('anl-date-from');
+                const toInput = document.getElementById('anl-date-to');
+                if (fromInput) fromInput.value = formatDateInputValue(from);
+                if (toInput) toInput.value = formatDateInputValue(to);
+                renderAnalytics();
+            }
+
+            function applyAnalyticsCustomRange() {
+                const fromValue = document.getElementById('anl-date-from')?.value;
+                const toValue = document.getElementById('anl-date-to')?.value;
+                if (!fromValue || !toValue) {
+                    showAlert('Range Required', 'Silakan isi tanggal From dan To.', 'warning');
+                    return;
+                }
+                if (new Date(fromValue) > new Date(toValue)) {
+                    showAlert('Invalid Range', 'Tanggal From tidak boleh lebih besar dari To.', 'warning');
+                    return;
+                }
+                analyticsState.preset = 'custom';
+                analyticsState.dateFrom = fromValue;
+                analyticsState.dateTo = toValue;
+                renderAnalytics();
+            }
+
+            function resetAnalyticsToDefault() {
+                applyAnalyticsPreset('last_30_days');
+            }
+
+            function renderAnalytics() {
+                const orders = getAnalyticsFilteredOrders();
+                setAnalyticsPresetButtonState(analyticsState.preset);
+                if (analyticsState.preset !== 'custom') {
+                    const { from, to } = getPresetDateRange(analyticsState.preset || 'last_30_days');
+                    const fromInput = document.getElementById('anl-date-from');
+                    const toInput = document.getElementById('anl-date-to');
+                    if (fromInput) fromInput.value = formatDateInputValue(from);
+                    if (toInput) toInput.value = formatDateInputValue(to);
+                }
+                const total = orders.reduce((sum, o) => sum + parseInt(o.price || 0), 0);
+                const avg = orders.length > 0 ? (total / orders.length) : 0;
+
+                document.getElementById('stat-total-sales').innerText = `Rp ${total.toLocaleString()}`;
+                document.getElementById('stat-total-orders').innerText = orders.length.toString();
+                document.getElementById('stat-avg-value').innerText = `Rp ${avg.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+
+                const revenueSeries = buildRevenueSeries(orders);
+                const ctx = document.getElementById('salesChart');
+                if (salesChartIns) { salesChartIns.destroy(); }
+
+                salesChartIns = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: revenueSeries.labels,
+                        datasets: [{
+                            label: 'Revenue (IDR)',
+                            data: revenueSeries.values,
+                            borderColor: '#a855f7',
+                            backgroundColor: 'rgba(168, 85, 247, 0.1)',
+                            fill: true,
+                            tension: 0.4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.05)' } },
+                            x: { grid: { color: 'rgba(255,255,255,0.05)' } }
+                        }
+                    }
+                });
+
+                const spendMap = {};
+                orders.forEach(o => {
+                    const key = o.customer || 'Unknown';
+                    spendMap[key] = (spendMap[key] || 0) + Number(o.price || 0);
+                });
+                const custSpendings = Object.entries(spendMap)
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, 5)
+                    .map(([name, spend]) => ({ n: name, s: `Rp ${spend.toLocaleString('id-ID')}` }));
+                document.getElementById('top-customers-list').innerHTML = custSpendings.map(c => `
+                <li class="flex justify-between items-center"><span class="font-bold text-white uppercase text-xs">${c.n}</span><span class="text-purple-400 font-mono text-xs">${c.s}</span></li>
+            `).join('') || '<li class="text-gray-500 text-xs">No data yet.</li>';
+
+                const contentMap = {};
+                orders.forEach(o => {
+                    const key = o.productName || 'Unknown';
+                    if (!contentMap[key]) contentMap[key] = { totalRating: 0, count: 0 };
+                    if (o.rating && Number(o.rating) > 0) {
+                        contentMap[key].totalRating += Number(o.rating);
+                        contentMap[key].count += 1;
+                    }
+                });
+                const contents = Object.entries(contentMap)
+                    .map(([name, v]) => ({
+                        n: name,
+                        r: v.count > 0 ? (v.totalRating / v.count).toFixed(1) : 'N/A'
+                    }))
+                    .sort((a, b) => (Number(b.r) || 0) - (Number(a.r) || 0))
+                    .slice(0, 5);
+                document.getElementById('top-content-list').innerHTML = contents.map(c => `
+                <div class="bg-black border border-white/10 p-4 rounded-xl flex items-center justify-between">
+                    <span class="text-xs uppercase font-bold text-white">${c.n}</span>
+                    <span class="text-xs text-yellow-500 font-bold flex items-center gap-1">${c.r} <i class="ph-fill ph-star"></i></span>
+                </div>
+            `).join('') || '<div class="text-gray-500 text-xs">No data yet.</div>';
+            }
+
+            /* ---------------------------------------------------
+               HISTORY SYSTEM
+            --------------------------------------------------- */
+            function renderHistory() {
+                const h = document.getElementById('history-container');
+                const orders = getOrders().filter(o => o.status === 'completed' || o.status === 'rejected');
+                if (orders.length === 0) { h.innerHTML = `<div class="p-8 text-center text-gray-500">No completed history records.</div>`; return; }
+
+                let tb = `<table class="w-full text-left border-collapse"><thead><tr class="text-[10px] uppercase tracking-widest text-gray-500 border-b border-white/10 bg-black/50"><th class="p-4">Entity</th><th class="p-4">Final Data</th><th class="p-4">Rating</th></tr></thead><tbody class="text-sm">`;
+                tb += orders.reverse().map(o => {
+                    let ratingHTML = '';
+                    if (o.status === 'completed') {
+                        if (o.rating && o.rating > 0) {
+                            ratingHTML = `
+                            <div class="text-yellow-500 flex gap-1">${'<i class="ph-fill ph-star"></i>'.repeat(o.rating)}</div>
+                            <p class="text-xs text-gray-400 italic mt-1 bg-white/5 border border-white/10 p-2 rounded-lg break-all line-clamp-2">"${o.ratingComment}"</p>
+                        `;
+                        } else {
+                            ratingHTML = `<span class="text-gray-600 text-[10px] italic">No rating provided</span>`;
+                        }
+                    } else {
+                        ratingHTML = `<span class="text-red-500 font-bold uppercase text-[10px]">Cancelled</span>`;
+                    }
+
+                    return `
+                <tr class="border-b border-white/10 hover:bg-white/5">
+                    <td class="p-4 align-top w-1/4">
+                        <span class="font-mono text-gray-500 text-[10px] block mb-1">${o.id}</span>
+                        <p class="font-bold uppercase text-white tracking-widest text-xs">${o.customer}</p>
+                    </td>
+                    <td class="p-4 align-top">
+                        <p class="text-purple-400 font-bold uppercase text-xs mb-1">${o.productName}</p>
+                        <p class="text-[10px] text-gray-500 font-mono bg-black inline-block px-2 py-0.5 rounded border border-white/10">Price Paid: IDR ${o.price.toLocaleString()}</p>
+                        ${o.finalUrl ? `<a href="${o.finalUrl}" target="_blank" class="block text-[10px] mt-2 text-blue-400"><i class="ph-bold ph-link text-xs mr-1"></i>Final Link</a>` : ''}
+                    </td>
+                    <td class="p-4 align-top w-1/3">${ratingHTML}</td>
+                </tr>
+                `;
+                }).join('');
+                tb += `</tbody></table>`;
+                h.innerHTML = tb;
+            }
+
+            function renderCustomers() {
+                const tbody = document.getElementById('customer-table-body');
+                if (!tbody) return;
+                if (!customerRows || customerRows.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="4" class="p-8 text-center text-gray-500">No customers found.</td></tr>`;
+                    return;
+                }
+                tbody.innerHTML = customerRows.map(c => `
+                    <tr class="border-b border-white/10 hover:bg-white/5">
+                        <td class="p-4 font-bold uppercase">${c.full_name || c.email || '-'}</td>
+                        <td class="p-4 font-mono text-purple-400">${c.phone_number || '-'}</td>
+                        <td class="p-4">${c.address || '-'}</td>
+                        <td class="p-4 text-xs font-mono text-gray-400">${c.created_at ? new Date(c.created_at).toLocaleDateString('id-ID') : '-'}</td>
+                    </tr>
+                `).join('');
+            }
+
+            /* ---------------------------------------------------
+               SERVICE PRICE SYSTEM (TAB 7)
+            --------------------------------------------------- */
+            function renderSysConf() {
+                const keys = [{ id: '12h', lbl: '12 Jam' }, { id: '1d', lbl: '1 Hari' }, { id: '2d', lbl: '2 Hari' }, { id: '3d', lbl: '3 Hari' }];
+                const c = document.getElementById('sys-config-container');
+                c.innerHTML = keys.map(k => `
+                <div class="space-y-2">
+                    <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">${k.lbl}</label>
+                    <div class="relative">
+                        <span class="absolute left-4 top-1/2 transform -translate-y-1/2 text-purple-500 font-bold">IDR</span>
+                        <input type="number" id="conf-${k.id}" value="${sysConf[k.id]}" class="w-full bg-black border border-white/20 rounded-lg p-3 pl-14 text-white focus:outline-none focus:border-purple-500 text-sm font-mono">
+                    </div>
+                </div>
+            `).join('');
+            }
+            async function saveSysConfig() {
+                try {
+                    sysConf['12h'] = parseInt(document.getElementById('conf-12h').value, 10) || 0;
+                    sysConf['1d'] = parseInt(document.getElementById('conf-1d').value, 10) || 0;
+                    sysConf['2d'] = parseInt(document.getElementById('conf-2d').value, 10) || 0;
+                    sysConf['3d'] = parseInt(document.getElementById('conf-3d').value, 10) || 0;
+                    await saveLandingConfig('service_prices', sysConf);
+                    showAlert('Success', 'Service Pricing System saved to Supabase.', 'success');
+                } catch (e) {
+                    console.error('saveSysConfig error', e);
+                    showAlert('Error', 'Failed to save service pricing.', 'error');
+                }
+            }
+
+            // --- OWNER SIDE ACTION WORKFLOWS ---
+            function openSampleAcceptModal(id) {
+                curUpdateId = id;
+                const m = document.getElementById('action-modal');
+                document.getElementById('action-modal-title').innerText = "Konfirmasi Penerimaan Sample";
+                document.getElementById('action-modal-subtitle').innerText = "Order ID: " + id;
+
+                const cont = document.getElementById('action-modal-content');
+                cont.innerHTML = `
+                <div class="space-y-4">
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Catatan Penerimaan</label>
+                        <textarea id="val-accept-notes" rows="3" class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-yellow-500 text-sm" placeholder="Contoh: Barang diterima aman, segel belum dibuka..."></textarea>
+                    </div>
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Upload Foto Bukti (Optional)</label>
+                        <input type="file" id="val-accept-proof" accept="image/*" onchange="previewActionProof(this)"
+                            class="w-full bg-black border border-white/20 rounded-lg p-3 text-white text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:uppercase file:font-semibold file:bg-yellow-600 file:text-white hover:file:bg-yellow-700">
+                        <div id="action-proof-preview" class="hidden mt-2">
+                            <img id="action-proof-img" class="w-full h-40 object-cover rounded-lg border border-white/10">
+                        </div>
+                    </div>
+                    <button onclick="submitSampleAccept('${id}')" class="w-full py-4 bg-yellow-500 hover:bg-yellow-400 text-black rounded-xl font-bold uppercase text-sm tracking-widest shadow-lg mt-4">Confirm Receipt</button>
+                </div>
+            `;
+
+                m.classList.remove('hidden'); m.classList.add('flex');
+            }
+
+            let tempActionProof = null;
+            async function previewActionProof(input) {
+                if (input.files && input.files[0]) {
+                    const compressed = await compressImageToWebP(input.files[0], 200);
+                    tempActionProof = compressed;
+                    document.getElementById('action-proof-img').src = compressed;
+                    document.getElementById('action-proof-preview').classList.remove('hidden');
+                }
+            }
+
+            async function submitSampleAccept(id) {
+                const order = getOrderById(id);
+                const notes = document.getElementById('val-accept-notes').value;
+                if (!order) return;
+                try {
+                    const step2 = { ...(order.form_step_2_data || {}) };
+                    step2.sample_owner_accepted_at = new Date().toISOString();
+                    step2.sample_owner_accept_image = tempActionProof || "";
+                    step2.sample_owner_accept_notes = notes;
+                    step2.sample_shipping_status = 'received';
+                    await patchOrderRow(id, { form_step_2_data: step2, updated_at: new Date().toISOString() });
+                    tempActionProof = null;
+                    closeActionModal();
+                    renderOrdersTable();
+                    showAlert('Success', 'Sample physical asset confirmed received!', 'success');
+                } catch (e) {
+                    console.error('submitSampleAccept error', e);
+                    showAlert('Error', 'Failed to confirm sample receipt.', 'error');
+                }
+            }
+
+            function openReturnShipmentModal(id) {
+                curUpdateId = id;
+                const m = document.getElementById('action-modal');
+                document.getElementById('action-modal-title').innerText = "Kirim Balik Sample Aset";
+                document.getElementById('action-modal-subtitle').innerText = "Order ID: " + id;
+
+                const cont = document.getElementById('action-modal-content');
+                cont.innerHTML = `
+                <div class="space-y-4">
+                    <div class="bg-blue-500/10 border border-blue-500/30 p-4 rounded-xl mb-4">
+                        <p class="text-[10px] uppercase font-bold text-blue-400 mb-1">Alamat Tujuan:</p>
+                         <p class="text-xs text-white">${(getOrderById(id)?.sampleReturn?.returnAddress) || 'No address provided.'}</p>
+                    </div>
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Nomor Resi Pengembalian</label>
+                        <input type="text" id="val-return-resi" class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm font-mono" placeholder="Masukkan nomor resi...">
+                    </div>
+                    <div class="space-y-2">
+                        <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Foto Resi (Optional)</label>
+                        <input type="file" id="val-return-proof" accept="image/*" onchange="previewActionProof(this)"
+                            class="w-full bg-black border border-white/20 rounded-lg p-3 text-white text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:uppercase file:font-semibold file:bg-purple-600 file:text-white hover:file:bg-purple-700">
+                    </div>
+                    <button onclick="submitReturnShipment('${id}')" class="w-full py-4 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold uppercase text-sm tracking-widest shadow-lg mt-4">Kirim Resi Pengembalian</button>
+                </div>
+            `;
+
+                m.classList.remove('hidden'); m.classList.add('flex');
+            }
+
+            async function submitReturnShipment(id) {
+                const resi = document.getElementById('val-return-resi').value;
+                if (!resi) { alert('Nomor resi wajib diisi.'); return; }
+                const order = getOrderById(id);
+                if (!order) return;
+                try {
+                    const step2 = { ...(order.form_step_2_data || {}) };
+                    step2.return_resi_number = resi;
+                    step2.return_proof_image = tempActionProof || "";
+                    step2.sample_return_status = 'shipped';
+                    step2.return_shipped_at = new Date().toISOString();
+                    await patchOrderRow(id, { form_step_2_data: step2, updated_at: new Date().toISOString() });
+                    tempActionProof = null;
+                    closeActionModal();
+                    renderOrdersTable();
+                    showAlert('Success', 'Status pengembalian barang berhasil diupdate!', 'success');
+                } catch (e) {
+                    console.error('submitReturnShipment error', e);
+                    showAlert('Error', 'Failed to update return shipment.', 'error');
+                }
+            }
+
+            function closeActionModal() {
+                document.getElementById('action-modal').classList.add('hidden');
+                document.getElementById('action-modal').classList.remove('flex');
+                tempActionProof = null;
+            }
+
+            // --- BUYER GUIDANCE CLAUSE VIEWER (Owner Side) ---
+            function viewBuyerClauses(orderId) {
+                const m = document.getElementById('action-modal'); // Re-use action modal for transparency
+                let o = getOrderById(orderId);
+                if (!o || !o.buyerGuidanceClauses) return;
+
+                document.getElementById('action-modal-title').innerText = "Buyer Guidance Clauses";
+                document.getElementById('action-modal-subtitle').innerText = "Order ID: " + orderId;
+
+                const clausesHTML = o.buyerGuidanceClauses.map(c => `
+                <div class="flex items-start gap-3 p-4 bg-black/50 border border-white/10 rounded-xl ${c.checked ? '' : 'opacity-40'}">
+                    <i class="ph-bold ph-check-circle text-green-500 mt-1"></i>
+                    <div>
+                        <p class="text-sm text-white">${c.text}</p>
+                        <p class="text-[10px] text-green-400 mt-1 font-mono">Dikonfirmasi: ${new Date(c.confirmedAt).toLocaleString('id-ID')}</p>
+                    </div>
+                </div>
+            `).join('');
+
+                const cont = document.getElementById('action-modal-content');
+                cont.innerHTML = `<div class="space-y-3 max-h-[60vh] overflow-y-auto pr-2">${clausesHTML}</div>`;
+
+                m.classList.remove('hidden'); m.classList.add('flex');
+            }
+
+            // --- IMAGE COMPRESSION UTILITY ---
+            function compressImageToWebP(file, maxSizeKB) {
+                return new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = function (e) {
+                        const img = new Image();
+                        img.onload = function () {
+                            const canvas = document.createElement('canvas');
+                            let width = img.width; let height = img.height;
+                            const maxDim = 1200;
+                            if (width > maxDim || height > maxDim) {
+                                const ratio = Math.min(maxDim / width, maxDim / height);
+                                width *= ratio; height *= ratio;
+                            }
+                            canvas.width = width; canvas.height = height;
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0, width, height);
+
+                            let quality = 0.8;
+                            let result = canvas.toDataURL('image/webp', quality);
+                            while (result.length * 0.75 > maxSizeKB * 1024 && quality > 0.1) {
+                                quality -= 0.1;
+                                result = canvas.toDataURL('image/webp', quality);
+                            }
+                            resolve(result);
+                        };
+                        img.src = e.target.result;
+                    };
+                    reader.readAsDataURL(file);
+                });
+            }
+
+            /* ===================================================
+               ROLE & ACCESS MANAGEMENT SYSTEM
+            =================================================== */
+            const FEATURE_MAP = [
+                { key: 'analytics', label: 'Sales Analytics', icon: 'ph-trend-up', desc: 'View sales charts & statistics' },
+                { key: 'monitoring', label: 'Monitoring Orders', icon: 'ph-chart-line-up', desc: 'View & manage active orders' },
+                { key: 'category', label: 'Create Category', icon: 'ph-folder-plus', desc: 'Manage product categories' },
+                { key: 'product', label: 'Product Management', icon: 'ph-package', desc: 'Create & edit products' },
+                { key: 'customer', label: 'Customer List', icon: 'ph-users', desc: 'View customer data' },
+                { key: 'history', label: 'History Orders', icon: 'ph-clock-counter-clockwise', desc: 'View past transactions' },
+                { key: 'content', label: 'Content Management', icon: 'ph-layout', desc: 'Manage editorial content' },
+                { key: 'service', label: 'Service Price Config', icon: 'ph-timer', desc: 'Set delivery pricing tiers' },
+                { key: 'guidance', label: 'Buyer Guidance', icon: 'ph-book-open-text', desc: 'Configure buyer clauses' },
+                { key: 'payment', label: 'Payment Config', icon: 'ph-credit-card', desc: 'Bank & QRIS settings' }
+            ];
+
+            function getTeamMembers() { return teamMembersCache; }
+            function saveTeamMembers(data) { teamMembersCache = data; }
+
+            function initDefaultOwner() {
+                if (!teamMembersCache.length) {
+                    teamMembersCache = [];
+                }
+            }
+
+            let editingMemberId = null;
+
+            function renderTeamTable() {
+                initDefaultOwner();
+                const team = getTeamMembers();
+                const tbody = document.getElementById('team-table-body');
+
+                if (team.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="4" class="p-8 text-center text-gray-500 uppercase text-xs tracking-widest">No team members found.</td></tr>`;
+                    return;
+                }
+
+                tbody.innerHTML = team.map(m => {
+                    const roleBadge = {
+                        owner: 'bg-red-500/20 text-red-500 border-red-500/50',
+                        super_admin: 'bg-fuchsia-500/20 text-fuchsia-400 border-fuchsia-500/50',
+                        admin: 'bg-indigo-500/20 text-indigo-400 border-indigo-500/50',
+                        agency: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/50',
+                        editor: 'bg-blue-500/20 text-blue-400 border-blue-500/50',
+                        viewer: 'bg-gray-500/20 text-gray-400 border-gray-500/50'
+                    }[m.role] || 'bg-gray-500/20 text-gray-400 border-gray-500/50';
+
+                    const statusDot = m.isActive
+                        ? '<span class="inline-block w-2 h-2 rounded-full bg-green-500 mr-2 animate-pulse"></span><span class="text-green-400">Active</span>'
+                        : '<span class="inline-block w-2 h-2 rounded-full bg-red-500 mr-2"></span><span class="text-red-400">Disabled</span>';
+
+                    const actionBtns = ['owner', 'super_admin'].includes(m.role)
+                        ? `<span class="text-[10px] text-gray-600 uppercase tracking-widest">Protected</span>`
+                        : `
+                            <button onclick="openPermissionMatrix('${m.id}')" class="px-3 py-1.5 bg-purple-600/20 text-purple-400 rounded text-[10px] font-bold uppercase hover:bg-purple-600/30 border border-purple-500/30 mr-1 transition-colors">
+                                <i class="ph-bold ph-shield-check mr-1"></i>Permissions
+                            </button>
+                            <button onclick="toggleMemberStatus('${m.id}')" class="px-3 py-1.5 border border-white/10 text-gray-400 rounded text-[10px] font-bold uppercase hover:bg-white/5 mr-1 transition-colors">
+                                ${m.isActive ? '<i class="ph-bold ph-pause"></i>' : '<i class="ph-bold ph-play"></i>'}
+                            </button>
+                            <button onclick="removeMember('${m.id}')" class="px-3 py-1.5 border border-red-500/30 text-red-400 rounded text-[10px] font-bold uppercase hover:bg-red-600/20 transition-colors">
+                                <i class="ph-bold ph-trash"></i>
+                            </button>
+                        `;
+
+                    return `
+                    <tr class="border-b border-white/10 hover:bg-white/5 transition-colors">
+                        <td class="p-4">
+                            <div class="flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-full bg-purple-600/20 flex items-center justify-center text-purple-400 font-bold uppercase text-sm">${m.name.charAt(0)}</div>
+                                <div>
+                                    <p class="font-bold text-white text-sm">${m.name}</p>
+                                    <p class="text-[11px] text-gray-500 font-mono">${m.email}</p>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="p-4">
+                            <span class="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest border ${roleBadge}">${m.role}</span>
+                        </td>
+                        <td class="p-4 text-xs">${statusDot}</td>
+                        <td class="p-4 text-right">${actionBtns}</td>
+                    </tr>`;
+                }).join('');
+            }
+
+            function openInviteModal() {
+                const m = document.getElementById('action-modal');
+                document.getElementById('action-modal-title').innerText = "Invite Team Member";
+                document.getElementById('action-modal-subtitle').innerText = "Add a new editor or viewer to your team.";
+
+                const cont = document.getElementById('action-modal-content');
+                cont.innerHTML = `
+                    <div class="space-y-4">
+                        <div class="space-y-2">
+                            <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Full Name</label>
+                            <input type="text" id="inv-name" class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm" placeholder="e.g., John Doe">
+                        </div>
+                        <div class="space-y-2">
+                            <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Email</label>
+                            <input type="email" id="inv-email" class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm" placeholder="e.g., john@company.com">
+                        </div>
+                        <div class="space-y-2">
+                            <label class="text-xs uppercase font-bold text-gray-400 tracking-widest">Role</label>
+                            <select id="inv-role" class="w-full bg-black border border-white/20 rounded-lg p-3 text-white focus:outline-none focus:border-purple-500 text-sm">
+                                <option value="editor">Editor - Can manage orders, products, categories</option>
+                                <option value="viewer">Viewer - Read-only access</option>
+                                <option value="agency">Agency - Full operational access</option>
+                            </select>
+                        </div>
+                        <button onclick="submitInvite()" class="w-full py-4 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold uppercase text-sm tracking-widest mt-4 shadow-lg shadow-purple-600/30 transition-colors">
+                            <i class="ph-bold ph-user-plus mr-1"></i> Add Member
+                        </button>
+                    </div>
+                `;
+                m.classList.remove('hidden'); m.classList.add('flex');
+            }
+
+            function submitInvite() {
+                const name = document.getElementById('inv-name').value.trim();
+                const email = document.getElementById('inv-email').value.trim().toLowerCase();
+                const role = document.getElementById('inv-role').value;
+
+                if (!name || !email) {
+                    showAlert('Input Required', 'Nama dan email wajib diisi.', 'warning');
+                    return;
+                }
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    showAlert('Invalid Email', 'Format email tidak valid.', 'warning');
+                    return;
+                }
+
+                (async () => {
+                    try {
+                        const { data: existingUser, error } = await window.supabaseClient
+                            .from('users')
+                            .select('id,email,full_name,role')
+                            .ilike('email', email)
+                            .maybeSingle();
+                        if (error) throw error;
+
+                        const { error: allowErr } = await window.supabaseClient
+                            .from('admin_allowlist')
+                            .upsert({ email, role }, { onConflict: 'email' });
+                        if (allowErr) {
+                            const msg = String(allowErr.message || '').toLowerCase();
+                            if (msg.includes('relation') || msg.includes('does not exist')) {
+                                showAlert('Setup Required', 'Table admin_allowlist belum tersedia. Jalankan OWNER_GOOGLE_SETUP.sql dulu.', 'warning');
+                                return;
+                            }
+                            if (msg.includes('check constraint')) {
+                                showAlert('Role Not Allowed', 'Role ini belum didukung di admin_allowlist. Update OWNER_GOOGLE_SETUP.sql terlebih dahulu.', 'warning');
+                                return;
+                            }
+                            throw allowErr;
+                        }
+
+                        if (!existingUser) {
+                            closeActionModal();
+                            showAlert('Invite Saved', `${email} belum terdaftar. Role ${role} akan otomatis diterapkan saat first login Google.`, 'success');
+                            return;
+                        }
+
+                        const { error: updateError } = await window.supabaseClient
+                            .from('users')
+                            .update({ role, full_name: name || existingUser.full_name })
+                            .eq('id', existingUser.id);
+                        if (updateError) throw updateError;
+                        await loadTeamMembersFromDb();
+                        closeActionModal();
+                        renderTeamTable();
+                        showAlert('Role Updated', `${email} berhasil di-set sebagai ${role}.`, 'success');
+                    } catch (err) {
+                        console.error('submitInvite error', err);
+                        showAlert('Error', 'Failed to assign role.', 'error');
+                    }
+                })();
+            }
+
+            function toggleMemberStatus(id) {
+                showAlert('Info', 'Status active/disable belum didukung di skema users saat ini.', 'warning');
+            }
+
+            function removeMember(id) {
+                if (!confirm('Turunkan role user ini menjadi customer?')) return;
+                (async () => {
+                    try {
+                        const { error } = await window.supabaseClient
+                            .from('users')
+                            .update({ role: 'customer' })
+                            .eq('id', id);
+                        if (error) throw error;
+                        await loadTeamMembersFromDb();
+                        renderTeamTable();
+                        showAlert('Role Updated', 'Role user berhasil diturunkan ke customer.', 'success');
+                    } catch (err) {
+                        console.error('removeMember error', err);
+                        showAlert('Error', 'Failed to update user role.', 'error');
+                    }
+                })();
+            }
+
+            function openPermissionMatrix(id) {
+                editingMemberId = id;
+                const team = getTeamMembers();
+                const member = team.find(x => x.id === id);
+                if (!member) return;
+
+                document.getElementById('perm-member-name').innerText = `Member: ${member.name} (${member.role})`;
+                const grid = document.getElementById('perm-grid');
+
+                grid.innerHTML = FEATURE_MAP.map(f => {
+                    const perm = member.permissions[f.key] || { view: false, edit: false };
+                    return `
+                    <div class="flex items-center justify-between p-4 bg-black/50 border border-white/10 rounded-xl hover:border-purple-500/30 transition-all">
+                        <div class="flex items-center gap-3">
+                            <i class="ph-bold ${f.icon} text-purple-400 text-lg"></i>
+                            <div>
+                                <p class="text-sm font-bold text-white">${f.label}</p>
+                                <p class="text-[10px] text-gray-500">${f.desc}</p>
+                            </div>
+                        </div>
+                        <div class="flex gap-2">
+                            <label class="flex items-center gap-1 cursor-pointer">
+                                <input type="checkbox" id="perm-view-${f.key}" ${perm.view ? 'checked' : ''} class="w-4 h-4 accent-blue-500 cursor-pointer" onchange="syncEditCheckbox('${f.key}')">
+                                <span class="text-[10px] text-gray-400 uppercase font-bold">View</span>
+                            </label>
+                            <label class="flex items-center gap-1 cursor-pointer">
+                                <input type="checkbox" id="perm-edit-${f.key}" ${perm.edit ? 'checked' : ''} class="w-4 h-4 accent-green-500 cursor-pointer">
+                                <span class="text-[10px] text-gray-400 uppercase font-bold">Edit</span>
+                            </label>
+                        </div>
+                    </div>`;
+                }).join('');
+
+                document.getElementById('permission-matrix-panel').classList.remove('hidden');
+                document.getElementById('permission-matrix-panel').scrollIntoView({ behavior: 'smooth' });
+            }
+
+            function syncEditCheckbox(featureKey) {
+                const viewCb = document.getElementById('perm-view-' + featureKey);
+                const editCb = document.getElementById('perm-edit-' + featureKey);
+                if (!viewCb.checked) editCb.checked = false;
+            }
+
+            function closePermissionMatrix() {
+                document.getElementById('permission-matrix-panel').classList.add('hidden');
+                editingMemberId = null;
+            }
+
+            async function savePermissions() {
+                if (!editingMemberId) return;
+                let team = getTeamMembers();
+                let member = team.find(x => x.id === editingMemberId);
+                if (!member) return;
+
+                FEATURE_MAP.forEach(f => {
+                    const canView = document.getElementById('perm-view-' + f.key).checked;
+                    const canEdit = document.getElementById('perm-edit-' + f.key).checked;
+                    member.permissions[f.key] = { view: canView, edit: canEdit };
+                });
+
+                try {
+                    await saveRolePermission(member.id, member.permissions);
+                    saveTeamMembers(team);
+                    closePermissionMatrix();
+                    renderTeamTable();
+                    showAlert('Permissions Saved', `Akses untuk ${member.name} berhasil diupdate.`, 'success');
+                } catch (e) {
+                    console.error('savePermissions error', e);
+                    showAlert('Error', 'Failed to save permissions.', 'error');
+                }
+            }
+
+            /* ===================================================
+               DATA REPAIR & BOOT
+            =================================================== */
+            /* ---------------------------------------------------
+               CONTENT MANAGEMENT SYSTEM
+            --------------------------------------------------- */
+            function getContentConfig() {
+                return contentConfigCache || getDefaultContentConfig();
+            }
+
+            async function renderContentConfig() {
+                if (!contentConfigCache) {
+                    contentConfigCache = await loadLandingConfig('content_management', getDefaultContentConfig());
+                }
+                const config = getContentConfig();
+                document.getElementById('hero-video').value = config.hero.video;
+                document.getElementById('hero-cta').value = config.hero.cta;
+                document.getElementById('hero-headline').value = config.hero.headline;
+
+                const sc = document.getElementById('showcase-container');
+                sc.innerHTML = config.showcase.map((item, idx) => `
+                    <div class="p-4 bg-black rounded-lg border border-white/10 space-y-2 relative group">
+                        <button onclick="this.parentElement.remove()" class="absolute top-2 right-2 text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"><i class="ph-bold ph-trash"></i></button>
+                        <p class="text-[10px] font-bold uppercase text-gray-500">Item ${idx + 1}</p>
+                        <input type="text" data-key="video" placeholder="Video Source URL" value="${item.video}" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
+                        <input type="text" data-key="link" placeholder="Direct Action Link" value="${item.link}" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
+                        <input type="text" data-key="thumb" placeholder="Portrait Thumbnail Image URL" value="${item.thumb}" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
+                    </div>
+                `).join('');
+
+                const ec = document.getElementById('ecosystem-container');
+                ec.innerHTML = config.ecosystem.map((item, idx) => `
+                    <div class="flex gap-2 relative group bg-black/30 p-2 rounded-lg border border-white/5">
+                        <input type="text" data-key="name" placeholder="Name" value="${item.name}" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        <input type="text" data-key="logo" placeholder="Logo Image URL" value="${item.logo}" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        <input type="text" data-key="link" placeholder="Direct Link" value="${item.link}" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        <button onclick="this.parentElement.remove()" class="text-red-500 px-2 opacity-50 hover:opacity-100"><i class="ph-bold ph-trash"></i></button>
+                    </div>
+                `).join('');
+
+                const bc = document.getElementById('brains-container');
+                bc.innerHTML = config.brains.map((item, idx) => `
+                    <div class="bg-black p-4 rounded-xl border border-white/10 space-y-2 relative group">
+                        <button onclick="this.parentElement.remove()" class="absolute top-2 right-2 text-red-500 opacity-50 hover:opacity-100"><i class="ph-bold ph-trash"></i></button>
+                        <input type="text" data-key="name" placeholder="Name" value="${item.name}" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white font-bold">
+                        <input type="text" data-key="pos" placeholder="Job Pos" value="${item.pos}" class="w-full bg-white/5 border border-white/20 rounded p-2 text-[10px] text-gray-400">
+                        <input type="text" data-key="img" placeholder="Image URL" value="${item.img}" class="w-full bg-white/5 border border-white/20 rounded p-2 text-[10px] text-white">
+                    </div>
+                `).join('');
+
+                document.getElementById('brand-company').value = config.brand.company;
+                document.getElementById('brand-address').value = config.brand.address;
+                document.getElementById('brand-email').value = config.brand.email;
+            }
+
+            async function saveEntireConfig() {
+                const config = {
+                    hero: {
+                        video: document.getElementById('hero-video').value,
+                        cta: document.getElementById('hero-cta').value,
+                        headline: document.getElementById('hero-headline').value
+                    },
+                    showcase: Array.from(document.querySelectorAll('#showcase-container > div')).map(el => ({
+                        video: el.querySelector('[data-key="video"]').value,
+                        link: el.querySelector('[data-key="link"]').value,
+                        thumb: el.querySelector('[data-key="thumb"]').value
+                    })),
+                    ecosystem: Array.from(document.querySelectorAll('#ecosystem-container > div')).map(el => ({
+                        name: el.querySelector('[data-key="name"]').value,
+                        logo: el.querySelector('[data-key="logo"]').value,
+                        link: el.querySelector('[data-key="link"]').value
+                    })),
+                    brains: Array.from(document.querySelectorAll('#brains-container > div')).map(el => ({
+                        name: el.querySelector('[data-key="name"]').value,
+                        pos: el.querySelector('[data-key="pos"]').value,
+                        img: el.querySelector('[data-key="img"]').value
+                    })),
+                    brand: {
+                        company: document.getElementById('brand-company').value,
+                        address: document.getElementById('brand-address').value,
+                        email: document.getElementById('brand-email').value
+                    }
+                };
+                try {
+                    await saveLandingConfig('content_management', config);
+                    contentConfigCache = config;
+                    showAlert('Success', 'Landing Page Configuration saved to Supabase.', 'success');
+                } catch (e) {
+                    console.error('saveEntireConfig error', e);
+                    showAlert('Error', 'Failed to save configuration.', 'error');
+                }
+            }
+
+            async function renderGuidanceConfig() {
+                const container = document.getElementById('guidance-points');
+                if (!container) return;
+                const cfg = await loadLandingConfig('buyer_guidance', [
+                    { id: 'g1', text: 'Saya menyetujui ketentuan kerja sama produksi konten.', required: true },
+                    { id: 'g2', text: 'Saya tidak mengirimkan barang terlarang/berbahaya.', required: true },
+                    { id: 'g3', text: 'Saya memahami SLA, timeline, dan batas revisi.', required: true }
+                ]);
+                container.innerHTML = (cfg || []).map((item, idx) => `
+                    <div data-guidance-row class="p-4 bg-black/40 border border-white/10 rounded-xl space-y-2">
+                        <div class="flex items-center justify-between">
+                            <p class="text-[10px] uppercase tracking-widest text-gray-500 font-bold">Clause ${idx + 1}</p>
+                            <button onclick="this.closest('[data-guidance-row]').remove()" class="text-red-500 hover:text-red-400"><i class="ph-bold ph-trash"></i></button>
+                        </div>
+                        <textarea data-guidance-text rows="2" class="w-full bg-black border border-white/20 rounded p-2 text-sm text-white" placeholder="Isi klausul...">${item.text || ''}</textarea>
+                        <label class="flex items-center gap-2 text-xs text-gray-400 uppercase font-bold">
+                            <input type="checkbox" data-guidance-required ${item.required ? 'checked' : ''} class="w-4 h-4 accent-purple-600">
+                            Required
+                        </label>
+                    </div>
+                `).join('');
+            }
+
+            function addGuidancePoint() {
+                const container = document.getElementById('guidance-points');
+                const idx = (container?.children?.length || 0) + 1;
+                const div = document.createElement('div');
+                div.className = 'p-4 bg-black/40 border border-white/10 rounded-xl space-y-2';
+                div.setAttribute('data-guidance-row', '');
+                div.innerHTML = `
+                    <div class="flex items-center justify-between">
+                        <p class="text-[10px] uppercase tracking-widest text-gray-500 font-bold">Clause ${idx}</p>
+                        <button onclick="this.closest('[data-guidance-row]').remove()" class="text-red-500 hover:text-red-400"><i class="ph-bold ph-trash"></i></button>
+                    </div>
+                    <textarea data-guidance-text rows="2" class="w-full bg-black border border-white/20 rounded p-2 text-sm text-white" placeholder="Isi klausul..."></textarea>
+                    <label class="flex items-center gap-2 text-xs text-gray-400 uppercase font-bold">
+                        <input type="checkbox" data-guidance-required checked class="w-4 h-4 accent-purple-600">
+                        Required
+                    </label>
+                `;
+                container?.appendChild(div);
+            }
+
+            async function saveGuidanceConfig() {
+                try {
+                    const rows = Array.from(document.querySelectorAll('#guidance-points > div'));
+                    const payload = rows
+                        .map((el, i) => ({
+                            id: `g${i + 1}`,
+                            text: el.querySelector('[data-guidance-text]')?.value?.trim() || '',
+                            required: !!el.querySelector('[data-guidance-required]')?.checked
+                        }))
+                        .filter(x => x.text.length > 0);
+                    await saveLandingConfig('buyer_guidance', payload);
+                    showAlert('Success', 'Buyer guidance berhasil disimpan.', 'success');
+                } catch (e) {
+                    console.error('saveGuidanceConfig error', e);
+                    showAlert('Error', 'Gagal menyimpan buyer guidance.', 'error');
+                }
+            }
+
+            let tempPaymentQris = null;
+            async function renderPaymentConfig() {
+                const cfg = await loadLandingConfig('payment_config', {
+                    account_name: 'PT Yougency Creative Studio',
+                    bank_name: 'BCA',
+                    account_number: '8812929912',
+                    qris_image_url: '',
+                    notes: ''
+                });
+                document.getElementById('pay-account-name').value = cfg?.account_name || '';
+                document.getElementById('pay-bank-name').value = cfg?.bank_name || '';
+                document.getElementById('pay-account-number').value = cfg?.account_number || '';
+                document.getElementById('pay-qris-url').value = cfg?.qris_image_url || '';
+                document.getElementById('pay-notes').value = cfg?.notes || '';
+                const prev = document.getElementById('pay-qris-preview');
+                if (cfg?.qris_image_url) {
+                    prev.src = cfg.qris_image_url;
+                    prev.classList.remove('hidden');
+                } else {
+                    prev.classList.add('hidden');
+                }
+            }
+
+            async function previewPaymentQris(input) {
+                if (input.files && input.files[0]) {
+                    const compressed = await compressImageToWebP(input.files[0], 300);
+                    tempPaymentQris = compressed;
+                    const prev = document.getElementById('pay-qris-preview');
+                    prev.src = compressed;
+                    prev.classList.remove('hidden');
+                }
+            }
+
+            async function savePaymentConfig() {
+                try {
+                    const payload = {
+                        account_name: document.getElementById('pay-account-name').value.trim(),
+                        bank_name: document.getElementById('pay-bank-name').value.trim(),
+                        account_number: document.getElementById('pay-account-number').value.trim(),
+                        qris_image_url: tempPaymentQris || document.getElementById('pay-qris-url').value.trim(),
+                        notes: document.getElementById('pay-notes').value.trim()
+                    };
+                    await saveLandingConfig('payment_config', payload);
+                    // Mirror to payment_methods table so transaction flow can resolve active method.
+                    let { error } = await window.supabaseClient
+                        .from('payment_methods')
+                        .upsert({
+                            method_name: 'QRIS Manual',
+                            description: `${payload.bank_name} - ${payload.account_number}`,
+                            qr_code_url: payload.qris_image_url || null,
+                            account_name: payload.account_name || null,
+                            bank_name: payload.bank_name || null,
+                            account_number: payload.account_number || null,
+                            is_active: true
+                        }, { onConflict: 'method_name' });
+                    if (error && String(error.message || '').toLowerCase().includes('column')) {
+                        ({ error } = await window.supabaseClient
+                            .from('payment_methods')
+                            .upsert({
+                                method_name: 'QRIS Manual',
+                                description: `${payload.bank_name} - ${payload.account_number}`,
+                                qr_code_url: payload.qris_image_url || null,
+                                is_active: true
+                            }, { onConflict: 'method_name' }));
+                    }
+                    if (error) throw error;
+                    tempPaymentQris = null;
+                    showAlert('Success', 'Payment config berhasil disimpan.', 'success');
+                } catch (e) {
+                    console.error('savePaymentConfig error', e);
+                    showAlert('Error', 'Gagal menyimpan payment config.', 'error');
+                }
+            }
+
+            async function renderTestimonyManager() {
+                const container = document.getElementById('testimony-config-list');
+                const selectedCountEl = document.getElementById('testimony-selected-count');
+                if (!container) return;
+
+                const cfg = await loadLandingConfig('testimonials_section', { items: [] });
+                const selectedIds = new Set((cfg?.items || []).map(x => x.order_id));
+                const candidates = getOrders()
+                    .filter(o => o.status === 'completed' && Number(o.rating || 0) > 0 && (o.ratingComment || '').trim().length > 0)
+                    .sort((a, b) => new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0));
+
+                if (candidates.length === 0) {
+                    container.innerHTML = `<div class="p-8 text-center text-gray-500 border border-white/10 rounded-xl">Belum ada testimoni dari order completed.</div>`;
+                    if (selectedCountEl) selectedCountEl.innerText = '0';
+                    return;
+                }
+
+                container.innerHTML = candidates.map((o) => {
+                    const checked = selectedIds.has(o.id) ? 'checked' : '';
+                    return `
+                        <label class="flex items-start gap-4 p-4 bg-black/40 border border-white/10 rounded-xl hover:border-purple-500/30 transition-colors cursor-pointer">
+                            <input type="checkbox" data-testimony-check="1" data-order-id="${o.id}" class="mt-1 w-5 h-5 accent-purple-600" ${checked}>
+                            <img src="${o.productThumb || 'https://images.unsplash.com/photo-1621619856624-42fd193a0661?w=200'}" class="w-16 h-16 rounded-lg object-cover border border-white/10">
+                            <div class="flex-1 min-w-0">
+                                <div class="flex items-center justify-between gap-2">
+                                    <p class="text-xs uppercase font-bold text-white truncate">${o.customer}</p>
+                                    <p class="text-[10px] text-yellow-400 font-bold">${'★'.repeat(Number(o.rating || 0))}</p>
+                                </div>
+                                <p class="text-[10px] text-purple-400 uppercase tracking-widest mt-1">${o.productName}</p>
+                                <p class="text-xs text-gray-300 mt-2 line-clamp-2">"${o.ratingComment || ''}"</p>
+                            </div>
+                        </label>
+                    `;
+                }).join('');
+
+                const updateSelectedCount = () => {
+                    const checks = Array.from(document.querySelectorAll('input[data-testimony-check="1"]'));
+                    const checked = checks.filter(c => c.checked);
+                    if (checked.length > 10) {
+                        const last = checked[checked.length - 1];
+                        last.checked = false;
+                        showAlert('Limit Reached', 'Maksimal 10 testimoni aktif.', 'warning');
+                    }
+                    const count = Array.from(document.querySelectorAll('input[data-testimony-check="1"]')).filter(c => c.checked).length;
+                    if (selectedCountEl) selectedCountEl.innerText = String(count);
+                };
+
+                Array.from(document.querySelectorAll('input[data-testimony-check="1"]')).forEach(cb => {
+                    cb.addEventListener('change', updateSelectedCount);
+                });
+                updateSelectedCount();
+            }
+
+            async function saveTestimonyConfig() {
+                try {
+                    const checks = Array.from(document.querySelectorAll('input[data-testimony-check="1"]:checked'));
+                    if (checks.length > 10) {
+                        showAlert('Limit Reached', 'Maksimal 10 testimoni aktif.', 'warning');
+                        return;
+                    }
+                    const selectedIds = checks.map(c => c.getAttribute('data-order-id'));
+                    const byId = {};
+                    getOrders().forEach(o => { byId[o.id] = o; });
+                    const items = selectedIds.map((id) => {
+                        const o = byId[id];
+                        return {
+                            order_id: o.id,
+                            customer_name: o.customer,
+                            rating: Number(o.rating || 0),
+                            comment: o.ratingComment || '',
+                            product_name: o.productName || '',
+                            product_thumb: o.productThumb || '',
+                            created_at: o.created_at || null
+                        };
+                    }).filter(x => x.rating > 0 && (x.comment || '').trim().length > 0);
+
+                    await saveLandingConfig('testimonials_section', { items });
+                    showAlert('Saved', 'Testimony section berhasil diupdate.', 'success');
+                } catch (e) {
+                    console.error('saveTestimonyConfig error', e);
+                    showAlert('Error', 'Gagal menyimpan testimony section.', 'error');
+                }
+            }
+
+            function addShowcaseItem() {
+                const container = document.getElementById('showcase-container');
+                const div = document.createElement('div');
+                div.className = "p-4 bg-black rounded-lg border border-white/10 space-y-2 relative group";
+                div.innerHTML = `
+                    <button onclick="this.parentElement.remove()" class="absolute top-2 right-2 text-red-500 opacity-50 hover:opacity-100"><i class="ph-bold ph-trash"></i></button>
+                    <p class="text-[10px] font-bold uppercase text-gray-500">New Item</p>
+                    <input type="text" data-key="video" placeholder="Video Source URL" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
+                    <input type="text" data-key="link" placeholder="Direct Action Link" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
+                    <input type="text" data-key="thumb" placeholder="Portrait Thumbnail Image URL" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white">
+                `;
+                container.appendChild(div);
+            }
+
+            function addEcosystemItem() {
+                const container = document.getElementById('ecosystem-container');
+                const div = document.createElement('div');
+                div.className = "flex gap-2 bg-black/30 p-2 rounded-lg border border-white/5 relative group";
+                div.innerHTML = `
+                    <input type="text" data-key="name" placeholder="Name" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
+                    <input type="text" data-key="logo" placeholder="Logo Image URL" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
+                    <input type="text" data-key="link" placeholder="Direct Link" class="flex-1 bg-black border border-white/20 rounded p-2 text-xs text-white">
+                    <button onclick="this.parentElement.remove()" class="text-red-500 px-2 opacity-50 hover:opacity-100"><i class="ph-bold ph-trash"></i></button>
+                `;
+                container.appendChild(div);
+            }
+
+            function addBrainItem() {
+                const container = document.getElementById('brains-container');
+                const div = document.createElement('div');
+                div.className = "bg-black p-4 rounded-xl border border-white/10 space-y-2 relative group";
+                div.innerHTML = `
+                    <button onclick="this.parentElement.remove()" class="absolute top-2 right-2 text-red-500 opacity-50 hover:opacity-100"><i class="ph-bold ph-trash"></i></button>
+                    <input type="text" data-key="name" placeholder="Name" class="w-full bg-white/5 border border-white/20 rounded p-2 text-xs text-white font-bold">
+                    <input type="text" data-key="pos" placeholder="Job Pos" class="w-full bg-white/5 border border-white/20 rounded p-2 text-[10px] text-gray-400">
+                    <input type="text" data-key="img" placeholder="Image URL" class="w-full bg-white/5 border border-white/20 rounded p-2 text-[10px] text-white">
+                `;
+                container.appendChild(div);
+            }
+
+            /* --- MOBILE UTILS --- */
+            function toggleSidebar(force) {
+                const sidebar = document.getElementById('sidebar-menu');
+                const overlay = document.getElementById('sidebar-overlay');
+                const isOpen = typeof force === 'boolean' ? !force : sidebar.classList.contains('translate-x-0');
+
+                if (isOpen) {
+                    sidebar.classList.remove('translate-x-0');
+                    sidebar.classList.add('-translate-x-full');
+                    overlay.classList.add('hidden');
+                    overlay.classList.add('opacity-0');
+                } else {
+                    sidebar.classList.remove('-translate-x-full');
+                    sidebar.classList.add('translate-x-0');
+                    overlay.classList.remove('hidden');
+                    setTimeout(() => overlay.classList.remove('opacity-0'), 10);
+                }
+            }
+
+            function repairOrders() {
+                // Legacy localStorage repair is no longer needed.
+            }
+
+            // Boot
+            window.onload = async () => {
+                try {
+                    let waitCount = 0;
+                    while (!authReady && waitCount < 30) {
+                        await sleep(100);
+                        waitCount += 1;
+                    }
+                    repairOrders();
+                    initDefaultOwner();
+                    await bootDashboardData();
+                    const persistedTab = localStorage.getItem(OWNER_ACTIVE_TAB_KEY);
+                    const initialTab = tabs.includes(persistedTab) ? persistedTab : 'analytics';
+                    await switchTab(initialTab);
+                } catch (e) {
+                    console.error('Owner dashboard boot error', e);
+                    showAlert('Error', 'Failed to load dashboard data from Supabase.', 'error');
+                }
+            };
+        </script>
+</body>
+
+</html>
+
