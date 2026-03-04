@@ -29,6 +29,60 @@ declare global {
   }
 }
 
+function isPlaceholder(value?: string): boolean {
+  if (!value) return true;
+  const v = value.trim().toLowerCase();
+  return (
+    v.includes("your-project-id") ||
+    v.includes("your-anon-public-key") ||
+    v === "changeme"
+  );
+}
+
+function getSupabaseCreds(): { url?: string; key?: string } {
+  const appCfgUrl = window.APP_CONFIG?.SUPABASE_URL;
+  const appCfgKey = window.APP_CONFIG?.SUPABASE_ANON_KEY;
+
+  // Prefer runtime config from window, but ignore placeholders.
+  const urlFromWindow = !isPlaceholder(appCfgUrl) ? appCfgUrl : undefined;
+  const keyFromWindow = !isPlaceholder(appCfgKey) ? appCfgKey : undefined;
+
+  // Fallback to Vite env for production builds.
+  const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+  const urlFromEnv = !isPlaceholder(envUrl) ? envUrl : undefined;
+  const keyFromEnv = !isPlaceholder(envKey) ? envKey : undefined;
+
+  return {
+    url: urlFromWindow || urlFromEnv,
+    key: keyFromWindow || keyFromEnv,
+  };
+}
+
+function mergeContentConfig(parsed: Partial<ContentConfig>): ContentConfig {
+  return {
+    ...defaultContentConfig,
+    ...parsed,
+    hero: {
+      ...defaultContentConfig.hero,
+      ...(parsed.hero || {}),
+    },
+    brand: {
+      ...defaultContentConfig.brand,
+      ...(parsed.brand || {}),
+    },
+    showcase: Array.isArray(parsed.showcase) && parsed.showcase.length > 0
+      ? parsed.showcase
+      : defaultContentConfig.showcase,
+    ecosystem: Array.isArray(parsed.ecosystem) && parsed.ecosystem.length > 0
+      ? parsed.ecosystem
+      : defaultContentConfig.ecosystem,
+    brains: Array.isArray(parsed.brains) && parsed.brains.length > 0
+      ? parsed.brains
+      : defaultContentConfig.brains,
+  };
+}
+
 export const defaultContentConfig: ContentConfig = {
   hero: {
     video: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
@@ -82,8 +136,7 @@ export const defaultContentConfig: ContentConfig = {
 };
 
 export async function fetchContentConfig(): Promise<ContentConfig> {
-  const supabaseUrl = window.APP_CONFIG?.SUPABASE_URL;
-  const anonKey = window.APP_CONFIG?.SUPABASE_ANON_KEY;
+  const { url: supabaseUrl, key: anonKey } = getSupabaseCreds();
   if (!supabaseUrl || !anonKey) return defaultContentConfig;
 
   const url = `${supabaseUrl}/rest/v1/landing_page_config?section=eq.content_management&key_name=eq.default&select=value_text&is_active=eq.true`;
@@ -97,16 +150,15 @@ export async function fetchContentConfig(): Promise<ContentConfig> {
   const rows = (await res.json()) as Array<{ value_text?: string }>;
   if (!rows?.length || !rows[0]?.value_text) return defaultContentConfig;
   try {
-    const parsed = JSON.parse(rows[0].value_text);
-    return { ...defaultContentConfig, ...parsed };
+    const parsed = JSON.parse(rows[0].value_text) as Partial<ContentConfig>;
+    return mergeContentConfig(parsed);
   } catch {
     return defaultContentConfig;
   }
 }
 
 export async function fetchTestimonyConfig(): Promise<TestimonyItem[]> {
-  const supabaseUrl = window.APP_CONFIG?.SUPABASE_URL;
-  const anonKey = window.APP_CONFIG?.SUPABASE_ANON_KEY;
+  const { url: supabaseUrl, key: anonKey } = getSupabaseCreds();
   if (!supabaseUrl || !anonKey) return [];
 
   const url = `${supabaseUrl}/rest/v1/landing_page_config?section=eq.testimonials_section&key_name=eq.default&select=value_text&is_active=eq.true`;
