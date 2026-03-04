@@ -678,8 +678,23 @@
                                 class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
                         </div>
                         <div class="space-y-1">
-                            <label class="text-xs font-bold text-gray-400 uppercase">Headline Overlay Text</label>
-                            <input type="text" id="hero-headline"
+                            <label class="text-xs font-bold text-gray-400 uppercase">Headline Main (White)</label>
+                            <input type="text" id="hero-headline-main"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Sub Headline I (Outline Purple)</label>
+                            <input type="text" id="hero-sub-headline-1"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Sub Headline II (Solid Purple)</label>
+                            <input type="text" id="hero-sub-headline-2"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Video Sticker Label (Street Style)</label>
+                            <input type="text" id="hero-views-label"
                                 class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
                         </div>
                     </div>
@@ -765,6 +780,19 @@
                                 class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
                         </textarea>
                     </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Customer Login Thumbnail URL (Portrait)</label>
+                            <input type="text" id="auth-login-thumb-url"
+                                placeholder="https://... (Recommended portrait image)"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="text-xs font-bold text-gray-400 uppercase">Canvas Orientation Guide</label>
+                            <input type="text" id="auth-login-thumb-canvas"
+                                placeholder="1080x1920 (9:16 portrait)"
+                                class="w-full bg-black border border-white/20 rounded p-2 text-xs text-white">
+                            <p class="text-[10px] text-gray-500 uppercase tracking-widest">Gunakan asset portrait agar tampilan login tidak crop berlebihan.</p>
+                        </div>
                     </div>
                 </div>
 
@@ -1066,7 +1094,11 @@
                         video_link: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
                         cta: '/order-form/customer-dashboard.html',
                         cta_text: 'START PROJECT',
-                        headline: 'CREATE VIRAL CONTENT.'
+                        headline_main: 'WE SHAPE CULTURE',
+                        sub_headline_1: 'NOT JUST CONTENT',
+                        sub_headline_2: 'WE BUILD IMPACT',
+                        views_label: 'VIEWS VIDEO',
+                        headline: 'WE SHAPE CULTURE NOT JUST CONTENT'
                     },
                     showcase: [{ video: 'https://supabase.co/storage/showcase1.mp4', link: '#', thumb: 'https://images.unsplash.com/photo-1621619856624-42fd193a0661?w=500' }],
                     ecosystem: [{ name: 'Yougency Lab', logo: '', link: '#' }],
@@ -1079,6 +1111,10 @@
                     contact: {
                         whatsapp_number: '6281234567890',
                         whatsapp_message: "Hello Yougency Studio, I'm interested in starting a project!"
+                    },
+                    auth: {
+                        customer_login_thumb_url: '',
+                        customer_login_canvas_guide: '1080x1920 (9:16 portrait)'
                     }
                 };
             }
@@ -2624,7 +2660,14 @@
                 document.getElementById('hero-video-link').value = config.hero.video_link || config.hero.video || '';
                 document.getElementById('hero-cta-text').value = config.hero.cta_text || 'START PROJECT';
                 document.getElementById('hero-cta').value = config.hero.cta;
-                document.getElementById('hero-headline').value = config.hero.headline;
+                const fallbackHeadline = config.hero.headline || 'WE SHAPE CULTURE NOT JUST CONTENT';
+                const words = fallbackHeadline.split(/\s+/).filter(Boolean);
+                const fallbackMain = words.slice(0, Math.max(1, Math.ceil(words.length / 2))).join(' ');
+                const fallbackSub = words.slice(Math.max(1, Math.ceil(words.length / 2))).join(' ') || fallbackMain;
+                document.getElementById('hero-headline-main').value = config.hero.headline_main || fallbackMain;
+                document.getElementById('hero-sub-headline-1').value = config.hero.sub_headline_1 || fallbackSub;
+                document.getElementById('hero-sub-headline-2').value = config.hero.sub_headline_2 || 'WE BUILD IMPACT';
+                document.getElementById('hero-views-label').value = config.hero.views_label || 'VIEWS VIDEO';
 
                 const sc = document.getElementById('showcase-container');
                 sc.innerHTML = config.showcase.map((item, idx) => `
@@ -2668,6 +2711,8 @@
                 document.getElementById('header-logo-url').value = config.header?.logo_url || '';
                 document.getElementById('contact-whatsapp-number').value = config.contact?.whatsapp_number || '6281234567890';
                 document.getElementById('contact-whatsapp-message').value = config.contact?.whatsapp_message || "Hello Yougency Studio, I'm interested in starting a project!";
+                document.getElementById('auth-login-thumb-url').value = config.auth?.customer_login_thumb_url || '';
+                document.getElementById('auth-login-thumb-canvas').value = config.auth?.customer_login_canvas_guide || '1080x1920 (9:16 portrait)';
             }
 
             async function saveEntireConfig() {
@@ -2677,7 +2722,14 @@
                         video_link: document.getElementById('hero-video-link').value,
                         cta: document.getElementById('hero-cta').value,
                         cta_text: document.getElementById('hero-cta-text').value,
-                        headline: document.getElementById('hero-headline').value
+                        headline_main: document.getElementById('hero-headline-main').value,
+                        sub_headline_1: document.getElementById('hero-sub-headline-1').value,
+                        sub_headline_2: document.getElementById('hero-sub-headline-2').value,
+                        views_label: document.getElementById('hero-views-label').value,
+                        headline: [
+                            document.getElementById('hero-headline-main').value,
+                            document.getElementById('hero-sub-headline-1').value
+                        ].join(' ').trim()
                     },
                     showcase: Array.from(document.querySelectorAll('#showcase-container > div')).map(el => ({
                         video: el.querySelector('[data-key="video"]').value,
@@ -2705,6 +2757,10 @@
                     contact: {
                         whatsapp_number: document.getElementById('contact-whatsapp-number').value,
                         whatsapp_message: document.getElementById('contact-whatsapp-message').value
+                    },
+                    auth: {
+                        customer_login_thumb_url: document.getElementById('auth-login-thumb-url').value,
+                        customer_login_canvas_guide: document.getElementById('auth-login-thumb-canvas').value
                     }
                 };
                 try {

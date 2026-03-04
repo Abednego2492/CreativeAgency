@@ -9,8 +9,8 @@ const BrandInfo = ({ brand }: BrandInfoProps) => {
     const email = brand?.email || 'hello@yougency.studio';
     return (
         <section className="py-24 bg-black border-b border-white/10 text-white">
-            <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 md:grid-cols-2 gap-12 items-center">
-                <div className="flex flex-col justify-center">
+            <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 md:grid-cols-2 gap-12 items-center motion-unique transform-gpu [transform-style:preserve-3d]">
+                <div className="brand-left flex flex-col justify-center">
                     <h2 className="text-4xl md:text-6xl font-bold uppercase tracking-tighter mb-6">
                         About <span className="text-purple-600 block md:inline">{company}</span>
                     </h2>
@@ -40,7 +40,7 @@ const BrandInfo = ({ brand }: BrandInfoProps) => {
                     </div>
                 </div>
 
-                <div className="relative aspect-square md:aspect-[4/3] rounded-2xl overflow-hidden border border-white/20 group hover-trigger cursor-none">
+                <div className="brand-right relative aspect-square md:aspect-[4/3] rounded-2xl overflow-hidden border border-white/20 group hover-trigger cursor-none">
                     <img
                         src="https://images.unsplash.com/photo-1497366216548-37526070297c?ixlib=rb-4.0.3&auto=format&fit=crop&w=1000&q=80"
                         alt="Yougency Office"

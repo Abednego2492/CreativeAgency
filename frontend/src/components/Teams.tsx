@@ -13,7 +13,7 @@ const Teams = ({ members }: TeamsProps) => {
     const teamMembers = (members && members.length > 0 ? members : fallbackMembers).filter((m) => (m.name || '').trim());
     return (
         <section className="py-24 bg-black border-b border-white/10">
-            <div className="max-w-7xl mx-auto px-6">
+            <div className="max-w-7xl mx-auto px-6 motion-enter transform-gpu will-change-transform will-change-[opacity]">
                 <h2 className="text-4xl md:text-6xl font-bold uppercase tracking-tighter mb-16 text-center text-stroke-purple">
                     The <span className="text-white">Brains</span>
                 </h2>

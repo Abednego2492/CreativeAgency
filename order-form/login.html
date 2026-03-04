@@ -50,6 +50,19 @@
             transform: translateY(-2px);
             box-shadow: 0 10px 25px rgba(109, 40, 217, 0.2);
         }
+
+        .login-thumb-layer {
+            position: absolute;
+            inset: 0;
+            z-index: 0;
+        }
+
+        .login-thumb-layer img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            object-position: center;
+        }
     </style>
 </head>
 
@@ -59,6 +72,11 @@
 
         <!-- Left Side - Branding -->
         <div class="login-gradient hidden md:flex flex-col justify-between p-12 text-white relative overflow-hidden">
+            <div id="login-thumb-layer" class="login-thumb-layer hidden">
+                <img id="login-thumb-image" alt="Login Visual Thumbnail">
+                <div class="absolute inset-0 bg-black/40"></div>
+                <div class="absolute inset-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent"></div>
+            </div>
             <div class="relative z-10">
                 <h1 class="text-5xl font-bold tracking-tighter mb-4">YOUGENCY<span class="text-white">.</span></h1>
                 <p class="text-lg opacity-80">Editorial Content Studio</p>
@@ -77,6 +95,7 @@
             <!-- Decorative Elements -->
             <div class="absolute -bottom-20 -right-20 w-96 h-96 bg-white/5 rounded-full blur-3xl"></div>
             <div class="absolute -top-20 -left-20 w-96 h-96 bg-white/5 rounded-full blur-3xl"></div>
+            <p id="login-canvas-guide" class="absolute bottom-6 left-12 z-10 text-[10px] uppercase tracking-widest text-gray-300/80"></p>
         </div>
 
         <!-- Right Side - Login Form -->
@@ -184,7 +203,38 @@
             }
         }
 
+        async function loadLoginVisualConfig() {
+            try {
+                if (!window.supabaseClient) return;
+                const { data, error } = await window.supabaseClient
+                    .from('landing_page_config')
+                    .select('value_text')
+                    .eq('section', 'content_management')
+                    .eq('key_name', 'default')
+                    .eq('is_active', true)
+                    .maybeSingle();
+                if (error || !data?.value_text) return;
+                const parsed = JSON.parse(data.value_text || '{}');
+                const thumbUrl = parsed?.auth?.customer_login_thumb_url || '';
+                const canvasGuide = parsed?.auth?.customer_login_canvas_guide || '1080x1920 (9:16 portrait)';
+
+                const guideEl = document.getElementById('login-canvas-guide');
+                if (guideEl) guideEl.textContent = `Canvas Guide: ${canvasGuide}`;
+
+                if (thumbUrl) {
+                    const layer = document.getElementById('login-thumb-layer');
+                    const img = document.getElementById('login-thumb-image');
+                    if (img) img.src = thumbUrl;
+                    if (layer) layer.classList.remove('hidden');
+                }
+            } catch (e) {
+                console.warn('loadLoginVisualConfig failed', e);
+            }
+        }
+
         (async function initLoginFlow() {
+            await loadLoginVisualConfig();
+
             if (nextTarget && typeof Supabase !== 'undefined') {
                 const user = await window.Supabase.getCurrentUser();
                 if (user) {

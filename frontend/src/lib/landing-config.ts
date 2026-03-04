@@ -4,7 +4,11 @@ export type ContentConfig = {
     video_link: string;
     cta: string;
     cta_text: string;
-    headline: string;
+    headline_main: string;
+    sub_headline_1: string;
+    sub_headline_2: string;
+    views_label: string;
+    headline?: string;
   };
   showcase: Array<{ video: string; link: string; thumb: string }>;
   ecosystem: Array<{ name: string; logo: string; link: string }>;
@@ -12,6 +16,7 @@ export type ContentConfig = {
   brand: { company: string; address: string; email: string };
   header: { logo_url: string };
   contact: { whatsapp_number: string; whatsapp_message: string };
+  auth: { customer_login_thumb_url: string; customer_login_canvas_guide: string };
 };
 
 export type TestimonyItem = {
@@ -84,6 +89,10 @@ function mergeContentConfig(parsed: Partial<ContentConfig>): ContentConfig {
       ...defaultContentConfig.contact,
       ...(parsed.contact || {}),
     },
+    auth: {
+      ...defaultContentConfig.auth,
+      ...(parsed.auth || {}),
+    },
     showcase: Array.isArray(parsed.showcase) && parsed.showcase.length > 0
       ? parsed.showcase
       : defaultContentConfig.showcase,
@@ -102,6 +111,10 @@ export const defaultContentConfig: ContentConfig = {
     video_link: "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
     cta: "/order-form/customer-dashboard.html",
     cta_text: "START PROJECT",
+    headline_main: "WE SHAPE CULTURE",
+    sub_headline_1: "NOT JUST CONTENT",
+    sub_headline_2: "WE BUILD IMPACT",
+    views_label: "VIEWS VIDEO",
     headline: "WE SHAPE CULTURE NOT JUST CONTENT",
   },
   showcase: [
@@ -154,6 +167,10 @@ export const defaultContentConfig: ContentConfig = {
   contact: {
     whatsapp_number: "6281234567890",
     whatsapp_message: "Hello Yougency Studio, I'm interested in starting a project!",
+  },
+  auth: {
+    customer_login_thumb_url: "",
+    customer_login_canvas_guide: "1080x1920 (9:16 portrait)",
   },
 };
 

@@ -21,16 +21,27 @@ const SubBrands = ({ brands }: SubBrandsProps) => {
     const safeBrands = (brands && brands.length > 0 ? brands : fallbackBrands).filter((b) => (b.name || '').trim());
 
     useEffect(() => {
-        const pin = gsap.to(scrollRef.current, {
-            x: () => -(scrollRef.current!.scrollWidth - window.innerWidth),
-            ease: "none",
-            scrollTrigger: {
-                trigger: containerRef.current,
-                pin: true,
-                scrub: 1,
-                end: () => "+=" + scrollRef.current!.offsetWidth
-            }
-        });
+        const container = containerRef.current;
+        const scroller = scrollRef.current;
+        if (!container || !scroller) return;
+
+        const getTotalHorizontal = () => Math.max(0, scroller.scrollWidth - window.innerWidth);
+        let pinTween: gsap.core.Tween | null = null;
+
+        if (getTotalHorizontal() > 0) {
+            pinTween = gsap.to(scroller, {
+                x: () => -getTotalHorizontal(),
+                ease: 'none',
+                scrollTrigger: {
+                    trigger: container,
+                    pin: true,
+                    scrub: 1,
+                    anticipatePin: 1,
+                    invalidateOnRefresh: true,
+                    end: () => `+=${getTotalHorizontal() + 40}`,
+                },
+            });
+        }
 
         cardsRef.current.forEach((card) => {
             if (card) {
@@ -44,10 +55,17 @@ const SubBrands = ({ brands }: SubBrandsProps) => {
         });
 
         return () => {
-            pin.kill();
-            ScrollTrigger.getAll().forEach(t => t.kill());
+            if (pinTween) {
+                pinTween.scrollTrigger?.kill();
+                pinTween.kill();
+            }
+            cardsRef.current.forEach((card) => {
+                if (card && (card as any).vanillaTilt) {
+                    (card as any).vanillaTilt.destroy();
+                }
+            });
         };
-    }, []);
+    }, [safeBrands.length]);
 
     return (
         <section ref={containerRef} className="h-screen flex items-center bg-black overflow-hidden relative">
